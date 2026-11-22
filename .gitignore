@@ -1,0 +1,15 @@
+# Rust build artifacts
+/target/
+
+# Bundled Electron runtime binaries
+/*.exe
+/*.dll
+/*.pak
+/*.dat
+/*.bin
+/LICENSES.chromium.html
+/LICENSE.electron.txt
+/vk_swiftshader_icd.json
+/locales/
+/resources/elevate.exe
+/resources/app.asar

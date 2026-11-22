@@ -1,0 +1,12 @@
+{
+  "name": "boss-helper-desktop",
+  "productName": "BossHelper",
+  "version": "0.5.2",
+  "private": true,
+  "description": "BossHelper Electron desktop shell",
+  "author": "Ocyss and BossHelper contributors",
+  "main": "main.cjs",
+  "dependencies": {
+    "boss-helper-runtime": "file:runtime"
+  }
+}
