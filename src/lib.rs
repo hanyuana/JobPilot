@@ -4,6 +4,7 @@ pub mod desktop;
 pub mod dialogs;
 pub mod http_client;
 pub mod image_store;
+pub mod installer;
 pub mod logger;
 pub mod menu;
 pub mod pdf;

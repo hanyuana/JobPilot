@@ -16,12 +16,13 @@ use tao::platform::windows::WindowExtWindows;
 
 use crate::bridge::{
     format_comctx_delivery_js, format_pdf_result_delivery_js, resolve_app_icon_path,
-    ExtensionBundle, IpcRequest,
+    resolve_extension_dir, ExtensionBundle, IpcRequest, EMBEDDED_ICON_PNG,
 };
 use crate::comctx::ComctxProvider;
 use crate::dialogs::{show_message_box, show_save_pdf_dialog};
 use crate::http_client::BackgroundHttpClient;
 use crate::image_store::ImageStore;
+use crate::installer::{create_desktop_shortcut_for_current_exe, export_editable_extension_dir};
 use crate::logger::RuntimeLogger;
 use crate::menu::{build_application_menu, AppMenuAction};
 use crate::pdf::{handle_save_pdf_with_picker, render_html_to_pdf_file, PdfSaveRequest};
@@ -51,7 +52,10 @@ pub enum UserEvent {
 
 pub fn load_window_icon() -> Option<Icon> {
     let icon_path = resolve_app_icon_path();
-    let img = image::open(&icon_path).ok()?.into_rgba8();
+    let img = image::open(&icon_path)
+        .or_else(|_| image::load_from_memory(EMBEDDED_ICON_PNG))
+        .ok()?
+        .into_rgba8();
     let (width, height) = img.dimensions();
     Icon::from_rgba(img.into_raw(), width, height).ok()
 }
@@ -154,15 +158,25 @@ pub fn run_desktop_app() -> Result<()> {
             };
             match ipc_msg {
                 IpcRequest::Comctx { payload } => {
-                    let provider = Arc::clone(&ipc_provider);
-                    let proxy_clone = ipc_proxy.clone();
-                    thread::spawn(move || {
-                        if let Some(resp) = provider.handle_message(payload) {
-                            if let Ok(js) = format_comctx_delivery_js(&resp) {
-                                let _ = proxy_clone.send_event(UserEvent::EvaluateMainJs(js));
+                    let is_network_call = matches!(
+                        payload.path.last().map(String::as_str),
+                        Some("request" | "fetch")
+                    );
+                    if is_network_call {
+                        let provider = Arc::clone(&ipc_provider);
+                        let proxy_clone = ipc_proxy.clone();
+                        thread::spawn(move || {
+                            if let Some(resp) = provider.handle_message(payload) {
+                                if let Ok(js) = format_comctx_delivery_js(&resp) {
+                                    let _ = proxy_clone.send_event(UserEvent::EvaluateMainJs(js));
+                                }
                             }
+                        });
+                    } else if let Some(resp) = ipc_provider.handle_message(payload) {
+                        if let Ok(js) = format_comctx_delivery_js(&resp) {
+                            let _ = ipc_proxy.send_event(UserEvent::EvaluateMainJs(js));
                         }
-                    });
+                    }
                 }
                 IpcRequest::VerificationRequired { message } => {
                     let _ = ipc_proxy.send_event(UserEvent::FocusVerificationWindow(message));
@@ -253,6 +267,13 @@ pub fn run_desktop_app() -> Result<()> {
                     let _ = main_webview.evaluate_script(&script);
                 }
                 UserEvent::InjectBossJs => {
+                    let ext_boss_js = resolve_extension_dir().join("boss.js");
+                    if ext_boss_js.exists() {
+                        if let Ok(bundle) = ExtensionBundle::load_default() {
+                            let _ = main_webview.evaluate_script(&bundle.build_boss_js_eval_script());
+                            return;
+                        }
+                    }
                     let _ = main_webview.evaluate_script(&boss_eval_script);
                 }
                 UserEvent::NavigateMain(url) => {
@@ -336,6 +357,42 @@ pub fn run_desktop_app() -> Result<()> {
                             main_webview.close_devtools();
                         } else {
                             main_webview.open_devtools();
+                        }
+                    }
+                    AppMenuAction::OpenExtensionEditor => {
+                        let base_dir = std::env::current_exe()
+                            .ok()
+                            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+                            .unwrap_or_else(|| PathBuf::from("."));
+                        match export_editable_extension_dir(&base_dir) {
+                            Ok(ext_dir) => {
+                                let _ = open::that(&ext_dir);
+                            }
+                            Err(err) => {
+                                show_message_box(
+                                    "导出扩展目录失败",
+                                    &format!("{err:#}"),
+                                    true,
+                                );
+                            }
+                        }
+                    }
+                    AppMenuAction::CreateDesktopShortcut => {
+                        match create_desktop_shortcut_for_current_exe() {
+                            Ok(path) => {
+                                show_message_box(
+                                    "BossHelper",
+                                    &format!("已在桌面创建快捷方式：\n{}", path.display()),
+                                    false,
+                                );
+                            }
+                            Err(err) => {
+                                show_message_box(
+                                    "创建快捷方式失败",
+                                    &format!("{err:#}"),
+                                    true,
+                                );
+                            }
                         }
                     }
                     AppMenuAction::Quit => {

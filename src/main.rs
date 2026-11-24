@@ -1,7 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::path::PathBuf;
+use std::process::Command;
+
 use boss_helper::desktop::run_desktop_app;
 use boss_helper::dialogs::show_message_box;
+use boss_helper::installer::{export_editable_extension_dir, install_application};
 use boss_helper::logger::RuntimeLogger;
 use boss_helper::single_instance::SingleInstanceLock;
 
@@ -13,6 +17,67 @@ fn main() {
     std::panic::set_hook(Box::new(move |panic_info| {
         panic_logger.log("uncaught-exception", &panic_info.to_string());
     }));
+
+    let args: Vec<String> = std::env::args().collect();
+    let exe_name = args
+        .first()
+        .and_then(|p| std::path::Path::new(p).file_name())
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    // If invoked with `--install` or named `*setup*.exe` / `*install*.exe`, perform one-click installation
+    if args.iter().any(|a| a == "--install")
+        || exe_name.contains("setup")
+        || exe_name.contains("install")
+    {
+        match install_application() {
+            Ok(installed_exe) => {
+                logger.log("installed", &installed_exe.to_string_lossy());
+                show_message_box(
+                    "BossHelper 安装完成",
+                    &format!(
+                        "BossHelper 已成功安装到：\n{}\n\n• 已创建桌面与开始菜单快捷方式\n• 扩展热编辑目录：{}\\resources\\extension\n\n点击“确定”立即启动 BossHelper。",
+                        installed_exe.display(),
+                        installed_exe.parent().unwrap_or(std::path::Path::new("")).display()
+                    ),
+                    false,
+                );
+                let _ = Command::new(&installed_exe).spawn();
+                return;
+            }
+            Err(err) => {
+                let msg = format!("{err:#}");
+                logger.log("install-failed", &msg);
+                show_message_box("BossHelper 安装失败", &msg, true);
+                std::process::exit(1);
+            }
+        }
+    }
+
+    if args.iter().any(|a| a == "--export-extension") {
+        let base_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+            .unwrap_or_else(|| PathBuf::from("."));
+        match export_editable_extension_dir(&base_dir) {
+            Ok(ext_dir) => {
+                show_message_box(
+                    "扩展热编辑目录已导出",
+                    &format!(
+                        "已导出到：\n{}\n\n修改该目录下的 boss.js 或 CSS 后，在程序内按 Ctrl+R 刷新即可生效。",
+                        ext_dir.display()
+                    ),
+                    false,
+                );
+                return;
+            }
+            Err(err) => {
+                show_message_box("导出失败", &format!("{err:#}"), true);
+                std::process::exit(1);
+            }
+        }
+    }
 
     // Mirror app.requestSingleInstanceLock() in main.cjs
     let Some(_instance_lock) = SingleInstanceLock::try_acquire() else {

@@ -6,6 +6,8 @@ pub const MENU_ID_HOME: &str = "bosshelper.home";
 pub const MENU_ID_RELOAD: &str = "bosshelper.reload";
 pub const MENU_ID_FORCE_RELOAD: &str = "bosshelper.force_reload";
 pub const MENU_ID_DEVTOOLS: &str = "bosshelper.devtools";
+pub const MENU_ID_EDIT_EXTENSION: &str = "bosshelper.edit_extension";
+pub const MENU_ID_CREATE_SHORTCUT: &str = "bosshelper.create_shortcut";
 pub const MENU_ID_QUIT: &str = "bosshelper.quit";
 pub const MENU_ID_ZOOM_RESET: &str = "bosshelper.zoom_reset";
 pub const MENU_ID_ZOOM_IN: &str = "bosshelper.zoom_in";
@@ -18,6 +20,8 @@ pub enum AppMenuAction {
     Reload,
     ForceReload,
     ToggleDevTools,
+    OpenExtensionEditor,
+    CreateDesktopShortcut,
     Quit,
     ZoomReset,
     ZoomIn,
@@ -32,6 +36,8 @@ impl AppMenuAction {
             MENU_ID_RELOAD => Some(Self::Reload),
             MENU_ID_FORCE_RELOAD => Some(Self::ForceReload),
             MENU_ID_DEVTOOLS => Some(Self::ToggleDevTools),
+            MENU_ID_EDIT_EXTENSION => Some(Self::OpenExtensionEditor),
+            MENU_ID_CREATE_SHORTCUT => Some(Self::CreateDesktopShortcut),
             MENU_ID_QUIT => Some(Self::Quit),
             MENU_ID_ZOOM_RESET => Some(Self::ZoomReset),
             MENU_ID_ZOOM_IN => Some(Self::ZoomIn),
@@ -81,6 +87,21 @@ pub fn build_application_menu() -> Result<Menu> {
             Code::KeyI,
         )),
     );
+    let item_edit_ext = MenuItem::with_id(
+        MENU_ID_EDIT_EXTENSION,
+        "导出/打开扩展热编辑目录",
+        true,
+        Some(Accelerator::new(
+            Modifiers::CONTROL | Modifiers::SHIFT,
+            Code::KeyE,
+        )),
+    );
+    let item_shortcut = MenuItem::with_id(
+        MENU_ID_CREATE_SHORTCUT,
+        "创建桌面快捷方式",
+        true,
+        None,
+    );
     let item_quit = MenuItem::with_id(
         MENU_ID_QUIT,
         "退出",
@@ -94,6 +115,9 @@ pub fn build_application_menu() -> Result<Menu> {
         &item_reload,
         &item_force_reload,
         &item_devtools,
+        &PredefinedMenuItem::separator(),
+        &item_edit_ext,
+        &item_shortcut,
         &PredefinedMenuItem::separator(),
         &item_quit,
     ])?;

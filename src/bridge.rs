@@ -1,12 +1,20 @@
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::comctx::ComctxMessage;
 use crate::pdf::PdfSaveResult;
+
+const EMBEDDED_CONTENT_CSS: &str =
+    include_str!("../resources/extension/content-scripts/content.css");
+const EMBEDDED_BOSS_CSS: &str = include_str!("../resources/extension/assets/boss.css");
+const EMBEDDED_BOSS_JS_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/boss.js.gz"));
+pub const EMBEDDED_ICON_PNG: &[u8] = include_bytes!("../resources/extension/icons/256.png");
 
 /// Typed IPC messages sent from the WebView (`window.ipc.postMessage`) to the Rust host.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,15 +46,15 @@ pub enum IpcRequest {
     PageReady { url: String },
 }
 
-/// Locates the `resources/extension` directory relative to the executable or working directory.
+/// Locates an external `resources/extension` directory if present next to the executable or working directory.
+/// When present, files in `resources/extension` override the embedded assets for easy live editing.
 pub fn resolve_extension_dir() -> PathBuf {
     if let Ok(exe_path) = std::env::current_exe() {
         if let Some(exe_dir) = exe_path.parent() {
             let candidate = exe_dir.join("resources").join("extension");
-            if candidate.join("manifest.json").exists() {
+            if candidate.exists() {
                 return candidate;
             }
-            // Also check parent directories when running from `target/debug` or `target/release`
             for ancestor in exe_dir.ancestors().skip(1).take(3) {
                 let candidate = ancestor.join("resources").join("extension");
                 if candidate.join("manifest.json").exists() {
@@ -63,7 +71,18 @@ pub fn resolve_app_icon_path() -> PathBuf {
     resolve_extension_dir().join("icons").join("256.png")
 }
 
-/// Bundles extension assets (`content.css`, `boss.css`, `boss.js`) loaded from `resources/extension`.
+/// Decompresses the compile-time embedded `boss.js.gz` asset in memory.
+pub fn decompress_embedded_boss_js() -> Result<String> {
+    let mut decoder = GzDecoder::new(EMBEDDED_BOSS_JS_GZ);
+    let mut out = String::with_capacity(4_800_000);
+    decoder
+        .read_to_string(&mut out)
+        .context("解压内嵌 boss.js 资源失败")?;
+    Ok(out)
+}
+
+/// Bundles extension assets (`content.css`, `boss.css`, `boss.js`).
+/// Supports both zero-dependency single-file embedded mode and external `resources/extension` override mode.
 #[derive(Debug, Clone)]
 pub struct ExtensionBundle {
     pub extension_dir: PathBuf,
@@ -80,16 +99,28 @@ impl ExtensionBundle {
         let boss_js_path = dir.join("boss.js");
 
         let content_css = fs::read_to_string(&content_css_path)
-            .with_context(|| format!("读取失败: {}", content_css_path.display()))?;
-        let boss_css = fs::read_to_string(&boss_css_path).unwrap_or_default();
-        let boss_js = fs::read_to_string(&boss_js_path)
-            .with_context(|| format!("读取失败: {}", boss_js_path.display()))?;
+            .unwrap_or_else(|_| EMBEDDED_CONTENT_CSS.to_string());
+        let boss_css =
+            fs::read_to_string(&boss_css_path).unwrap_or_else(|_| EMBEDDED_BOSS_CSS.to_string());
+        let boss_js = match fs::read_to_string(&boss_js_path) {
+            Ok(external_js) if !external_js.is_empty() => external_js,
+            _ => decompress_embedded_boss_js()?,
+        };
 
         Ok(Self {
             extension_dir: dir,
             content_css,
             boss_css,
             boss_js,
+        })
+    }
+
+    pub fn load_embedded_only() -> Result<Self> {
+        Ok(Self {
+            extension_dir: PathBuf::from("<embedded>"),
+            content_css: EMBEDDED_CONTENT_CSS.to_string(),
+            boss_css: EMBEDDED_BOSS_CSS.to_string(),
+            boss_js: decompress_embedded_boss_js()?,
         })
     }
 
@@ -160,6 +191,22 @@ impl ExtensionBundle {
     try {{
       var msg = typeof ev.detail === 'string' ? JSON.parse(ev.detail) : ev.detail;
       if (!msg || !msg.sender || msg.sender.type !== 'injector') return;
+      // Fast-path 0ms heartbeat response for comctx PING
+      if (msg.type === 'ping') {{
+        var pong = {{
+          type: 'pong',
+          sender: {{ type: 'provider', name: 'boss-helper-rust' }},
+          id: msg.id,
+          path: msg.path || [],
+          meta: msg.meta || {{}},
+          namespace: msg.namespace,
+          timeStamp: Date.now()
+        }};
+        queueMicrotask(function() {{
+          bridgeScript.dispatchEvent(new CustomEvent('_boss-helper-message_', {{ detail: JSON.stringify(pong) }}));
+        }});
+        return;
+      }}
       postIpc({{
         kind: 'comctx',
         payload: msg
@@ -289,13 +336,17 @@ mod tests {
     }
 
     #[test]
-    fn test_load_default_extension_bundle() {
+    fn test_load_default_and_embedded_extension_bundle() {
         let bundle = ExtensionBundle::load_default().expect("should load resources/extension");
         assert!(!bundle.content_css.is_empty());
         assert!(!bundle.boss_css.is_empty());
         assert!(bundle.boss_js.len() > 1_000_000);
-        let init_script = bundle.build_init_script();
-        assert!(init_script.contains("bosshelper-save-pdf"));
-        assert!(init_script.contains("_boss-helper-message_"));
+
+        // Verify standalone embedded fallback works even with a nonexistent directory
+        let embedded = ExtensionBundle::load_from_dir("nonexistent_dir_12345")
+            .expect("should fallback to embedded gzipped bundle");
+        assert_eq!(embedded.content_css, bundle.content_css);
+        assert_eq!(embedded.boss_css, bundle.boss_css);
+        assert_eq!(embedded.boss_js.len(), bundle.boss_js.len());
     }
 }

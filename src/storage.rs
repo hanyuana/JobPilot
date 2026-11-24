@@ -146,7 +146,7 @@ impl ExtensionStorage {
             fs::create_dir_all(parent)?;
         }
         let tmp_path = self.storage_file.with_extension("json.tmp");
-        let serialized = serde_json::to_vec_pretty(&state.persisted)?;
+        let serialized = serde_json::to_vec(&state.persisted)?;
         fs::write(&tmp_path, serialized)?;
         fs::rename(&tmp_path, &self.storage_file)?;
         Ok(())
