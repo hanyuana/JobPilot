@@ -418,10 +418,146 @@ impl ExtensionBundle {
     return p.startsWith('/web/user') || p.startsWith('/web/passport');
   }}
 
+  // 2c. Collapsible flat card-grid & smart outsource/Free/relevance pre-filter toolbar
+  var OUTSOURCE_RE = /软通动力|中软国际|法本|博彦|文思海辉|东软|润和软件|诚迈科技|德科|科锐|锐仕方达|中科创达|微创软件|纬创软件|汉得信息|神州信息|宇信科技|外包|驻场|外派|人力派遣|某大型|某知名|某互联网|free岗|freelance|兼职|短期|外聘|\d+\s*个月/i;
+
+  function installCardWallEnhancer() {{
+    if (window.__BH_CARD_ENHANCER_INSTALLED__) return;
+    window.__BH_CARD_ENHANCER_INSTALLED__ = true;
+
+    function enhanceShadow(hostEl) {{
+      var sr = hostEl && hostEl.shadowRoot;
+      if (!sr) return false;
+      var cardWrap = sr.querySelector('.boss-helper-card');
+      var grid = sr.querySelector('.card-grid');
+      if (!cardWrap || !grid) return false;
+      if (sr.getElementById('bh-rust-card-toolbar')) return true;
+
+      var styleEl = document.createElement('style');
+      styleEl.id = 'bh-rust-card-enhance';
+      styleEl.textContent = [
+        '.bh-rust-toolbar{{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:8px 14px;margin:8px 0 4px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;font-size:13px;color:#334155;}}',
+        '.bh-rust-btn{{cursor:pointer;padding:4px 10px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;font-weight:500;font-size:12px;}}',
+        '.bh-rust-btn:hover{{border-color:#00bebd;color:#00a6a7;}}',
+        '.bh-rust-check{{display:inline-flex;align-items:center;gap:4px;cursor:pointer;user-select:none;font-size:12px;}}',
+        '.bh-rust-input{{padding:3px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;width:180px;outline:none;background:#fff;color:#0f172a;}}',
+        '.bh-rust-input:focus{{border-color:#00bebd;}}',
+        '.bh-rust-stat{{margin-left:auto;font-size:12px;color:#64748b;}}',
+        '.boss-helper-card.bh-collapsed .card-grid,.boss-helper-card.bh-collapsed .card-grid-overlay{{display:none!important;}}',
+        '.card-grid{{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(255px,1fr))!important;gap:12px!important;padding:12px!important;max-height:460px!important;overflow-y:auto!important;overflow-x:hidden!important;}}',
+        '.job-card{{margin:0!important;min-width:0!important;max-width:none!important;min-height:0!important;max-height:230px!important;padding:12px 14px!important;border-radius:10px!important;background:#fff!important;border:1px solid #e2e8f0!important;box-shadow:0 1px 4px rgba(15,23,42,.06)!important;transform:none!important;}}',
+        '.job-card:hover,.job-card:hover~.job-card{{transform:none!important;border-color:#00bebd!important;}}',
+        '.job-card .card-title{{font-size:14px!important;font-weight:600!important;margin:0 0 4px!important;line-height:1.35!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}}',
+        '.job-card .card-salary{{font-size:14px!important;margin:0 0 6px!important;}}',
+        '.job-card.bh-filtered-out{{display:none!important;}}'
+      ].join('');
+      sr.appendChild(styleEl);
+
+      var expanded = localStorage.getItem('__BH_CARD_EXPANDED__') === '1';
+      var filterOutsource = localStorage.getItem('__BH_FILTER_OUTSOURCE__') !== '0';
+      var includeKw = localStorage.getItem('__BH_INCLUDE_KW__') || '';
+
+      if (!expanded) cardWrap.classList.add('bh-collapsed');
+
+      var bar = document.createElement('div');
+      bar.id = 'bh-rust-card-toolbar';
+      bar.className = 'bh-rust-toolbar';
+
+      var toggleBtn = document.createElement('button');
+      toggleBtn.type = 'button';
+      toggleBtn.className = 'bh-rust-btn';
+      function syncBtnText() {{
+        toggleBtn.textContent = cardWrap.classList.contains('bh-collapsed')
+          ? '▸ 展开岗位平铺列表'
+          : '▾ 折叠岗位列表';
+      }}
+      syncBtnText();
+      toggleBtn.onclick = function() {{
+        var collapsed = cardWrap.classList.toggle('bh-collapsed');
+        localStorage.setItem('__BH_CARD_EXPANDED__', collapsed ? '0' : '1');
+        syncBtnText();
+      }};
+
+      var chkLabel = document.createElement('label');
+      chkLabel.className = 'bh-rust-check';
+      var chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.checked = filterOutsource;
+      chkLabel.appendChild(chk);
+      chkLabel.appendChild(document.createTextNode('屏蔽外包/Free岗'));
+
+      var kwInput = document.createElement('input');
+      kwInput.type = 'text';
+      kwInput.className = 'bh-rust-input';
+      kwInput.placeholder = '只看标题含(逗号分隔,如 前端,Vue)';
+      kwInput.value = includeKw;
+
+      var stat = document.createElement('span');
+      stat.className = 'bh-rust-stat';
+
+      bar.appendChild(toggleBtn);
+      bar.appendChild(chkLabel);
+      bar.appendChild(kwInput);
+      bar.appendChild(stat);
+      cardWrap.parentNode.insertBefore(bar, cardWrap);
+
+      function applyCardFilter() {{
+        var cards = grid.querySelectorAll('.job-card');
+        var kws = (kwInput.value || '')
+          .split(/[,，\s]+/)
+          .map(function(x) {{ return x.trim().toLowerCase(); }})
+          .filter(Boolean);
+        var total = cards.length;
+        var hidden = 0;
+        for (var i = 0; i < cards.length; i++) {{
+          var card = cards[i];
+          var text = card.textContent || '';
+          var titleEl = card.querySelector('.card-title');
+          var titleText = ((titleEl && titleEl.textContent) || '').toLowerCase();
+          var hide = false;
+          if (chk.checked && OUTSOURCE_RE.test(text)) {{
+            hide = true;
+          }}
+          if (!hide && kws.length > 0) {{
+            var matched = kws.some(function(k) {{ return titleText.indexOf(k) !== -1; }});
+            if (!matched) hide = true;
+          }}
+          if (hide) {{
+            card.classList.add('bh-filtered-out');
+            hidden++;
+          }} else {{
+            card.classList.remove('bh-filtered-out');
+          }}
+        }}
+        stat.textContent = '岗位预览：显示 ' + (total - hidden) + ' / ' + total + (hidden > 0 ? '（已预筛 ' + hidden + '）' : '');
+      }}
+
+      chk.onchange = function() {{
+        localStorage.setItem('__BH_FILTER_OUTSOURCE__', chk.checked ? '1' : '0');
+        applyCardFilter();
+      }};
+      kwInput.oninput = function() {{
+        localStorage.setItem('__BH_INCLUDE_KW__', kwInput.value.trim());
+        applyCardFilter();
+      }};
+
+      applyCardFilter();
+      var gridObs = new MutationObserver(applyCardFilter);
+      gridObs.observe(grid, {{ childList: true, subtree: false }});
+      return true;
+    }}
+
+    setInterval(function() {{
+      var hostEl = document.querySelector('boss-helper-job');
+      if (hostEl) enhanceShadow(hostEl);
+    }}, 800);
+  }}
+
   function mountStylesAndRequestBossJs() {{
     if (isAuthOrCaptchaPage()) {{
       return;
     }}
+    installCardWallEnhancer();
     var root = document.head || document.documentElement;
     if (!root) {{
       setTimeout(mountStylesAndRequestBossJs, 15);
