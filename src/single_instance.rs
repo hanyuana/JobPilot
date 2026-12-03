@@ -52,7 +52,9 @@ impl Drop for SingleInstanceLock {
 pub fn focus_existing_boss_helper_window() -> bool {
     unsafe {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            FindWindowW, IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+            BringWindowToTop, FindWindowW, IsIconic, SetForegroundWindow, SetWindowPos, ShowWindow,
+            HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE,
+            SW_SHOW,
         };
 
         let title: Vec<u16> = "BossHelper\0".encode_utf16().collect();
@@ -60,11 +62,31 @@ pub fn focus_existing_boss_helper_window() -> bool {
         if hwnd.is_null() {
             return false;
         }
+        // Restore even if the window was hidden to the system tray (SW_HIDE) or minimized
+        ShowWindow(hwnd, SW_SHOW);
         if IsIconic(hwnd) != 0 {
             ShowWindow(hwnd, SW_RESTORE);
-        } else {
-            ShowWindow(hwnd, SW_SHOW);
         }
+        // Briefly toggle TOPMOST so Windows brings the window to front across processes
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+        );
+        SetWindowPos(
+            hwnd,
+            HWND_NOTOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+        );
+        BringWindowToTop(hwnd);
         SetForegroundWindow(hwnd);
         true
     }

@@ -327,6 +327,9 @@ impl ExtensionBundle {
         return false;
       }}
       var p = u.pathname.toLowerCase();
+      if (h.endsWith('jsdelivr.net') && p.includes('net-conf.json')) {{
+        return true;
+      }}
       if (p.includes('/chat/completions') || p.includes('/responses') ||
           p.includes('/completions') || p.includes('/v1/models')) {{
         return true;
@@ -410,7 +413,15 @@ impl ExtensionBundle {
     }}
   }};
 
+  function isAuthOrCaptchaPage() {{
+    var p = (location.pathname || '').toLowerCase();
+    return p.startsWith('/web/user') || p.startsWith('/web/passport');
+  }}
+
   function mountStylesAndRequestBossJs() {{
+    if (isAuthOrCaptchaPage()) {{
+      return;
+    }}
     var root = document.head || document.documentElement;
     if (!root) {{
       setTimeout(mountStylesAndRequestBossJs, 15);

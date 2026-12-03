@@ -1,7 +1,7 @@
-/// Default WebView2 flags passed by `wry` that must be preserved when customizing
-/// `with_additional_browser_args`.
+/// Default WebView2 flags passed by `wry` plus memory-footprint controls matching Electron's
+/// `main.cjs` (`BackForwardCache,SpareRendererForSitePerProcess` disabled).
 const WRY_DEFAULT_BROWSER_ARGS: &str =
-    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,BackForwardCache,SpareRendererForSitePerProcess --process-per-site --renderer-process-limit=2 --js-flags=--max-old-space-size=384";
 
 /// Parsed system proxy configuration used for split-routing:
 /// - Boss直聘 domains (`zhipin.com`, `bosszhipin.com`, `zhipin.cn`) always connect directly.
