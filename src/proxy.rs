@@ -215,10 +215,11 @@ pub fn detect_system_proxy() -> Option<SystemProxyConfig> {
 /// Builds WebView2 additional browser arguments for the BossHelper main window.
 /// Always passes `--no-proxy-server` so Boss直聘 pages AND all third-party captcha/login
 /// widgets (Aliyun/Geetest/WeChat QR/CDN) bypass system proxy ports and connect 100% directly.
-/// Meanwhile, background AI API requests (`BackgroundHttpClient`) and the separate AI Console
-/// window still follow the Windows system proxy automatically.
+/// Also disables background timer throttling so minimized/tray auto-delivery stays full speed.
 pub fn build_boss_webview_browser_args(_system_proxy: Option<&SystemProxyConfig>) -> String {
-    format!("{WRY_DEFAULT_BROWSER_ARGS} --no-proxy-server")
+    format!(
+        "{WRY_DEFAULT_BROWSER_ARGS} --no-proxy-server --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows"
+    )
 }
 
 #[cfg(test)]

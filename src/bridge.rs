@@ -15,6 +15,7 @@ const EMBEDDED_CONTENT_CSS: &str =
 const EMBEDDED_BOSS_CSS: &str = include_str!("../resources/extension/assets/boss.css");
 const EMBEDDED_BOSS_JS_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/boss.js.gz"));
 pub const EMBEDDED_ICON_PNG: &[u8] = include_bytes!("../resources/extension/icons/256.png");
+pub const EMBEDDED_ICON_ICO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.ico"));
 
 /// Typed IPC messages sent from the WebView (`window.ipc.postMessage`) to the Rust host.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -44,6 +45,9 @@ pub enum IpcRequest {
     /// Notifies the Rust host that a Boss直聘 page is ready for `boss.js` evaluation
     #[serde(rename = "boss:page-ready")]
     PageReady { url: String },
+    /// Forwards keyboard shortcuts pressed inside WebView2 to the Rust menu handler
+    #[serde(rename = "boss:shortcut")]
+    Shortcut { action: String },
 }
 
 /// Locates an external `resources/extension` directory if present next to the executable or working directory.
@@ -178,6 +182,22 @@ impl ExtensionBundle {
     }}
   }});
 
+  // 1b. Forward app menu shortcuts when WebView2 has focus
+  window.addEventListener('keydown', function(ev) {{
+    var ctrl = ev.ctrlKey || ev.metaKey;
+    var key = (ev.key || '').toLowerCase();
+    if (ctrl && ev.shiftKey && key === 'h') {{
+      ev.preventDefault();
+      postIpc({{ kind: 'boss:shortcut', action: 'home' }});
+    }} else if (ctrl && ev.shiftKey && key === 'e') {{
+      ev.preventDefault();
+      postIpc({{ kind: 'boss:shortcut', action: 'edit_extension' }});
+    }} else if (ev.key === 'F11') {{
+      ev.preventDefault();
+      postIpc({{ kind: 'boss:shortcut', action: 'fullscreen' }});
+    }}
+  }}, true);
+
   // 2. Content script + comctx bridge (only on zhipin.com / *.zhipin.com)
   var host = (location.hostname || '').toLowerCase();
   if (host !== 'zhipin.com' && !host.endsWith('.zhipin.com')) return;
@@ -263,11 +283,17 @@ impl ExtensionBundle {
         )
     }
 
-    /// Generates the evaluation script that binds `document.currentScript` to the `comctx`
-    /// bridge element and executes `boss.js` once per document.
+    /// Generates the evaluation script that refreshes hot-edited CSS, binds `document.currentScript`
+    /// to the `comctx` bridge element, and executes `boss.js` once per document.
     pub fn build_boss_js_eval_script(&self) -> String {
+        let combined_css = format!("{}\n{}", self.content_css, self.boss_css);
+        let css_json = serde_json::to_string(&combined_css).unwrap_or_else(|_| "\"\"".to_string());
         format!(
             r#"(function() {{
+  var styleEl = document.getElementById('boss-helper-rust-styles');
+  if (styleEl) {{
+    styleEl.textContent = {css_json};
+  }}
   if (window.__BOSS_HELPER_BOSS_JS_LOADED__) return;
   var bridgeEl = window.__BOSS_HELPER_BRIDGE_ELEMENT__ || document.getElementById('boss-helper-rust-bridge');
   if (!bridgeEl) return;

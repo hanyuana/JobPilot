@@ -1,3 +1,4 @@
+pub mod backup;
 pub mod bridge;
 pub mod comctx;
 pub mod desktop;
@@ -7,8 +8,10 @@ pub mod image_store;
 pub mod installer;
 pub mod logger;
 pub mod menu;
+pub mod notify;
 pub mod pdf;
 pub mod proxy;
 pub mod single_instance;
 pub mod storage;
 pub mod url_policy;
+pub mod window_state;

@@ -3,11 +3,20 @@ use muda::accelerator::{Accelerator, Code, Modifiers};
 use muda::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 
 pub const MENU_ID_HOME: &str = "bosshelper.home";
+pub const MENU_ID_JOBS: &str = "bosshelper.jobs";
+pub const MENU_ID_CHAT: &str = "bosshelper.chat";
+pub const MENU_ID_RESUME: &str = "bosshelper.resume";
 pub const MENU_ID_RELOAD: &str = "bosshelper.reload";
 pub const MENU_ID_FORCE_RELOAD: &str = "bosshelper.force_reload";
 pub const MENU_ID_DEVTOOLS: &str = "bosshelper.devtools";
 pub const MENU_ID_EDIT_EXTENSION: &str = "bosshelper.edit_extension";
 pub const MENU_ID_CREATE_SHORTCUT: &str = "bosshelper.create_shortcut";
+pub const MENU_ID_BACKUP_EXPORT: &str = "bosshelper.backup_export";
+pub const MENU_ID_BACKUP_RESTORE: &str = "bosshelper.backup_restore";
+pub const MENU_ID_OPEN_LOGS: &str = "bosshelper.open_logs";
+pub const MENU_ID_OPEN_DATA: &str = "bosshelper.open_data";
+pub const MENU_ID_HIDE_TO_TRAY: &str = "bosshelper.hide_to_tray";
+pub const MENU_ID_SHOW_WINDOW: &str = "bosshelper.show_window";
 pub const MENU_ID_QUIT: &str = "bosshelper.quit";
 pub const MENU_ID_ZOOM_RESET: &str = "bosshelper.zoom_reset";
 pub const MENU_ID_ZOOM_IN: &str = "bosshelper.zoom_in";
@@ -17,11 +26,20 @@ pub const MENU_ID_FULLSCREEN: &str = "bosshelper.fullscreen";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppMenuAction {
     NavigateHome,
+    NavigateJobs,
+    NavigateChat,
+    NavigateResume,
     Reload,
     ForceReload,
     ToggleDevTools,
     OpenExtensionEditor,
     CreateDesktopShortcut,
+    ExportBackup,
+    RestoreBackup,
+    OpenLogsDir,
+    OpenDataDir,
+    HideToTray,
+    ShowMainWindow,
     Quit,
     ZoomReset,
     ZoomIn,
@@ -33,11 +51,20 @@ impl AppMenuAction {
     pub fn from_menu_id(id: &str) -> Option<Self> {
         match id {
             MENU_ID_HOME => Some(Self::NavigateHome),
+            MENU_ID_JOBS => Some(Self::NavigateJobs),
+            MENU_ID_CHAT => Some(Self::NavigateChat),
+            MENU_ID_RESUME => Some(Self::NavigateResume),
             MENU_ID_RELOAD => Some(Self::Reload),
             MENU_ID_FORCE_RELOAD => Some(Self::ForceReload),
             MENU_ID_DEVTOOLS => Some(Self::ToggleDevTools),
             MENU_ID_EDIT_EXTENSION => Some(Self::OpenExtensionEditor),
             MENU_ID_CREATE_SHORTCUT => Some(Self::CreateDesktopShortcut),
+            MENU_ID_BACKUP_EXPORT => Some(Self::ExportBackup),
+            MENU_ID_BACKUP_RESTORE => Some(Self::RestoreBackup),
+            MENU_ID_OPEN_LOGS => Some(Self::OpenLogsDir),
+            MENU_ID_OPEN_DATA => Some(Self::OpenDataDir),
+            MENU_ID_HIDE_TO_TRAY => Some(Self::HideToTray),
+            MENU_ID_SHOW_WINDOW => Some(Self::ShowMainWindow),
             MENU_ID_QUIT => Some(Self::Quit),
             MENU_ID_ZOOM_RESET => Some(Self::ZoomReset),
             MENU_ID_ZOOM_IN => Some(Self::ZoomIn),
@@ -102,9 +129,15 @@ pub fn build_application_menu() -> Result<Menu> {
         true,
         None,
     );
+    let item_hide_tray = MenuItem::with_id(
+        MENU_ID_HIDE_TO_TRAY,
+        "隐藏到系统托盘（后台挂机）",
+        true,
+        None,
+    );
     let item_quit = MenuItem::with_id(
         MENU_ID_QUIT,
-        "退出",
+        "彻底退出",
         true,
         Some(Accelerator::new(Modifiers::ALT, Code::F4)),
     );
@@ -119,10 +152,33 @@ pub fn build_application_menu() -> Result<Menu> {
         &item_edit_ext,
         &item_shortcut,
         &PredefinedMenuItem::separator(),
+        &item_hide_tray,
         &item_quit,
     ])?;
 
-    // 2. 编辑 menu
+    // 2. 快捷导航 menu
+    let nav_submenu = Submenu::new("导航", true);
+    let nav_recommend = MenuItem::with_id(MENU_ID_HOME, "推荐职位", true, None);
+    let nav_jobs = MenuItem::with_id(MENU_ID_JOBS, "搜索职位", true, None);
+    let nav_chat = MenuItem::with_id(MENU_ID_CHAT, "沟通消息", true, None);
+    let nav_resume = MenuItem::with_id(MENU_ID_RESUME, "我的简历", true, None);
+    nav_submenu.append_items(&[&nav_recommend, &nav_jobs, &nav_chat, &nav_resume])?;
+
+    // 3. 数据与备份 menu
+    let data_submenu = Submenu::new("数据", true);
+    let item_backup_export = MenuItem::with_id(MENU_ID_BACKUP_EXPORT, "一键备份全部数据 (.zip)", true, None);
+    let item_backup_restore = MenuItem::with_id(MENU_ID_BACKUP_RESTORE, "从备份文件恢复数据", true, None);
+    let item_open_data = MenuItem::with_id(MENU_ID_OPEN_DATA, "打开数据目录", true, None);
+    let item_open_logs = MenuItem::with_id(MENU_ID_OPEN_LOGS, "打开运行日志目录", true, None);
+    data_submenu.append_items(&[
+        &item_backup_export,
+        &item_backup_restore,
+        &PredefinedMenuItem::separator(),
+        &item_open_data,
+        &item_open_logs,
+    ])?;
+
+    // 4. 编辑 menu
     let edit_submenu = Submenu::new("编辑", true);
     edit_submenu.append_items(&[
         &PredefinedMenuItem::undo(Some("撤销")),
@@ -168,7 +224,33 @@ pub fn build_application_menu() -> Result<Menu> {
         &item_fullscreen,
     ])?;
 
-    menu.append_items(&[&boss_submenu, &edit_submenu, &view_submenu])?;
+    menu.append_items(&[
+        &boss_submenu,
+        &nav_submenu,
+        &data_submenu,
+        &edit_submenu,
+        &view_submenu,
+    ])?;
+    Ok(menu)
+}
+
+/// Builds the system tray context menu for background auto-delivery mode.
+pub fn build_tray_menu() -> Result<Menu> {
+    let menu = Menu::new();
+    let item_show = MenuItem::with_id(MENU_ID_SHOW_WINDOW, "显示主窗口", true, None);
+    let item_home = MenuItem::with_id(MENU_ID_HOME, "返回推荐职位", true, None);
+    let item_chat = MenuItem::with_id(MENU_ID_CHAT, "打开沟通消息", true, None);
+    let item_logs = MenuItem::with_id(MENU_ID_OPEN_LOGS, "打开日志目录", true, None);
+    let item_quit = MenuItem::with_id(MENU_ID_QUIT, "退出 BossHelper", true, None);
+    menu.append_items(&[
+        &item_show,
+        &PredefinedMenuItem::separator(),
+        &item_home,
+        &item_chat,
+        &item_logs,
+        &PredefinedMenuItem::separator(),
+        &item_quit,
+    ])?;
     Ok(menu)
 }
 

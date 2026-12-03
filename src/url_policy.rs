@@ -1,8 +1,13 @@
 use url::Url;
 
 pub const START_URL: &str = "https://www.zhipin.com/web/geek/job-recommend";
+pub const JOBS_URL: &str = "https://www.zhipin.com/web/geek/jobs";
+pub const CHAT_URL: &str = "https://www.zhipin.com/web/geek/chat";
+pub const RESUME_URL: &str = "https://www.zhipin.com/web/geek/resume";
 pub const PARTITION: &str = "persist-boss-helper";
 pub const AI_PARTITION: &str = "persist-boss-helper-ai";
+
+const BOSS_LOGIN_OAUTH_DOMAINS: &[&str] = &["open.weixin.qq.com", "graph.qq.com"];
 
 const TRUSTED_AI_DOMAINS: &[&str] = &[
     "volcengine.com",
@@ -52,6 +57,23 @@ pub fn is_boss_url(raw_url: &str) -> bool {
         return false;
     };
     domain_matches(host, "zhipin.com")
+}
+
+/// Checks if a URL belongs to a third-party OAuth login provider (e.g. WeChat QR login)
+/// that must stay inside the main window to complete login callback back to Boss直聘.
+pub fn is_boss_login_oauth_url(raw_url: &str) -> bool {
+    let Ok(parsed) = Url::parse(raw_url) else {
+        return false;
+    };
+    if parsed.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    BOSS_LOGIN_OAUTH_DOMAINS
+        .iter()
+        .any(|domain| domain_matches(host, domain))
 }
 
 /// Checks if a URL belongs to Boss直聘 web/CDN domains that must always bypass proxy ports
@@ -142,6 +164,13 @@ mod tests {
         assert!(!is_boss_url("https://fakezhipin.com/"));
         assert!(!is_boss_url("https://zhipin.com.evil.com/"));
         assert!(!is_boss_url("not a url"));
+    }
+
+    #[test]
+    fn test_is_boss_login_oauth_url() {
+        assert!(is_boss_login_oauth_url("https://open.weixin.qq.com/connect/qrconnect?appid=123"));
+        assert!(!is_boss_login_oauth_url("http://open.weixin.qq.com/connect/qrconnect"));
+        assert!(!is_boss_login_oauth_url("https://weixin.qq.com/"));
     }
 
     #[test]

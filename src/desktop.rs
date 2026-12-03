@@ -9,6 +9,7 @@ use tao::dpi::LogicalSize;
 use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::window::{Fullscreen, Icon, Window, WindowBuilder, WindowId};
+use tray_icon::{MouseButton, TrayIconBuilder, TrayIconEvent};
 use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder};
 
 #[cfg(target_os = "windows")]
@@ -16,24 +17,32 @@ use tao::platform::windows::WindowExtWindows;
 #[cfg(target_os = "windows")]
 use wry::WebViewBuilderExtWindows;
 
+use crate::backup::{
+    default_app_data_dir, default_backup_filename, export_backup_zip, restore_backup_zip,
+};
 use crate::bridge::{
     format_comctx_delivery_js, format_pdf_result_delivery_js, resolve_app_icon_path,
     resolve_extension_dir, ExtensionBundle, IpcRequest, EMBEDDED_ICON_PNG,
 };
 use crate::comctx::ComctxProvider;
-use crate::dialogs::{show_message_box, show_save_pdf_dialog};
+use crate::dialogs::{
+    show_message_box, show_open_backup_dialog, show_save_backup_dialog, show_save_pdf_dialog,
+};
 use crate::http_client::BackgroundHttpClient;
 use crate::image_store::ImageStore;
 use crate::installer::{create_desktop_shortcut_for_current_exe, export_editable_extension_dir};
 use crate::logger::RuntimeLogger;
-use crate::menu::{build_application_menu, AppMenuAction};
+use crate::menu::{build_application_menu, build_tray_menu, AppMenuAction};
+use crate::notify::{play_alert_beep, send_windows_notification};
 use crate::pdf::{handle_save_pdf_with_picker, render_html_to_pdf_file, PdfSaveRequest};
 use crate::proxy::{build_boss_webview_browser_args, detect_system_proxy};
 use crate::storage::ExtensionStorage;
 use crate::url_policy::{
-    classify_ai_window_open, classify_main_window_open, is_boss_url, is_trusted_ai_console_url,
-    WindowOpenDisposition, AI_PARTITION, PARTITION, START_URL,
+    classify_ai_window_open, classify_main_window_open, is_boss_login_oauth_url, is_boss_url,
+    is_trusted_ai_console_url, WindowOpenDisposition, AI_PARTITION, CHAT_URL, JOBS_URL, PARTITION,
+    RESUME_URL, START_URL,
 };
+use crate::window_state::WindowState;
 
 #[derive(Debug, Clone)]
 pub enum UserEvent {
@@ -72,14 +81,50 @@ fn partition_data_dir(partition_name: &str) -> PathBuf {
         .join(partition_name)
 }
 
-fn focus_verification_window(window: &Window, proxy: &EventLoopProxy<UserEvent>) {
+pub fn load_tray_icon() -> Option<tray_icon::Icon> {
+    let icon_path = resolve_app_icon_path();
+    let img = image::open(&icon_path)
+        .or_else(|_| image::load_from_memory(EMBEDDED_ICON_PNG))
+        .ok()?
+        .into_rgba8();
+    let (width, height) = img.dimensions();
+    tray_icon::Icon::from_rgba(img.into_raw(), width, height).ok()
+}
+
+fn save_current_window_state(window: &Window) {
+    if window.is_minimized() || window.fullscreen().is_some() {
+        return;
+    }
+    let scale = window.scale_factor();
+    let size = window.inner_size().to_logical::<f64>(scale);
+    let state = WindowState {
+        width: size.width,
+        height: size.height,
+    };
+    state.save_to(&WindowState::default_file_path());
+}
+
+fn restore_and_focus_window(window: &Window) {
     if window.is_minimized() {
         window.set_minimized(false);
     }
     window.set_visible(true);
     window.set_focus();
+}
+
+fn focus_verification_window(
+    window: &Window,
+    proxy: &EventLoopProxy<UserEvent>,
+    detail: Option<&str>,
+) {
+    restore_and_focus_window(window);
     window.request_user_attention(Some(tao::window::UserAttentionType::Critical));
     window.set_always_on_top(true);
+    play_alert_beep();
+    let alert_msg = detail
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("触发 BOSS 安全/人机验证，请手动完成后继续投递");
+    send_windows_notification("BossHelper 需要人机验证", alert_msg);
 
     let proxy_clone = proxy.clone();
     thread::spawn(move || {
@@ -97,12 +142,14 @@ pub fn run_desktop_app() -> Result<()> {
     let image_store = ImageStore::default_app_store()
         .context("初始化图片缓存库失败")?;
     let http_client = BackgroundHttpClient::new();
-    let comctx_provider = Arc::new(ComctxProvider::new(
-        storage,
-        image_store,
-        http_client,
-        logger.clone(),
-    ));
+    let comctx_provider = Arc::new(
+        ComctxProvider::new(storage.clone(), image_store, http_client, logger.clone())
+            .with_notify_handler(Arc::new(|payload| {
+                let title = payload.title.as_deref().unwrap_or("BossHelper");
+                let message = payload.message.as_deref().unwrap_or("");
+                send_windows_notification(title, message);
+            })),
+    );
 
     let extension_bundle = Arc::new(
         ExtensionBundle::load_default()
@@ -114,7 +161,7 @@ pub fn run_desktop_app() -> Result<()> {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
-    // Forward muda menu events into the tao event loop
+    // Forward muda menu events (both menu bar and tray context menu) into tao event loop
     let menu = build_application_menu().context("创建应用菜单失败")?;
     let menu_proxy = proxy.clone();
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
@@ -123,12 +170,33 @@ pub fn run_desktop_app() -> Result<()> {
         }
     }));
 
-    let app_icon = load_window_icon();
+    // System tray icon for background auto-delivery mode
+    let tray_menu = build_tray_menu().context("创建系统托盘菜单失败")?;
+    let mut tray_builder = TrayIconBuilder::new()
+        .with_menu(Box::new(tray_menu))
+        .with_tooltip("BossHelper (右键菜单 / 双击显示主窗口)");
+    if let Some(tray_ico) = load_tray_icon() {
+        tray_builder = tray_builder.with_icon(tray_ico);
+    }
+    let _tray_icon = tray_builder.build().ok();
+    let tray_proxy = proxy.clone();
+    TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+        if let TrayIconEvent::DoubleClick {
+            button: MouseButton::Left,
+            ..
+        } = event
+        {
+            let _ = tray_proxy.send_event(UserEvent::MenuAction(AppMenuAction::ShowMainWindow));
+        }
+    }));
 
-    // Main window (1440x920, min 1024x680) matching createWindow() in main.cjs
+    let app_icon = load_window_icon();
+    let saved_win_state = WindowState::load_from(&WindowState::default_file_path());
+
+    // Main window (restores last saved size, default 1440x920, min 1024x680)
     let main_window = WindowBuilder::new()
         .with_title("BossHelper")
-        .with_inner_size(LogicalSize::new(1440.0, 920.0))
+        .with_inner_size(LogicalSize::new(saved_win_state.width, saved_win_state.height))
         .with_min_inner_size(LogicalSize::new(1024.0, 680.0))
         .with_window_icon(app_icon.clone())
         .build(&event_loop)
@@ -217,10 +285,25 @@ pub fn run_desktop_app() -> Result<()> {
                 IpcRequest::PageReady { url: _ } => {
                     let _ = ipc_proxy.send_event(UserEvent::InjectBossJs);
                 }
+                IpcRequest::Shortcut { action } => {
+                    let mapped = match action.as_str() {
+                        "home" => Some(AppMenuAction::NavigateHome),
+                        "edit_extension" => Some(AppMenuAction::OpenExtensionEditor),
+                        "fullscreen" => Some(AppMenuAction::ToggleFullscreen),
+                        _ => None,
+                    };
+                    if let Some(menu_act) = mapped {
+                        let _ = ipc_proxy.send_event(UserEvent::MenuAction(menu_act));
+                    }
+                }
             }
         })
         .with_navigation_handler(move |url: String| {
-            if url == "about:blank" || url.starts_with("data:") || is_boss_url(&url) {
+            if url == "about:blank"
+                || url.starts_with("data:")
+                || is_boss_url(&url)
+                || is_boss_login_oauth_url(&url)
+            {
                 true
             } else if is_trusted_ai_console_url(&url) {
                 let _ = nav_proxy.send_event(UserEvent::OpenAiConsole(url));
@@ -255,9 +338,12 @@ pub fn run_desktop_app() -> Result<()> {
     // State for the optional AI Console popup window (openAiConsole in main.cjs)
     let mut ai_console_window: Option<(Window, WebView, WebContext)> = None;
     let mut zoom_factor: f64 = 1.0;
+    let mut has_notified_tray_hide = false;
+    let has_tray = _tray_icon.is_some();
 
     event_loop.run(move |event, event_loop_target, control_flow| {
         *control_flow = ControlFlow::Wait;
+        let _keep_tray_alive = &_tray_icon;
 
         match event {
             Event::NewEvents(StartCause::Init) => {
@@ -269,9 +355,23 @@ pub fn run_desktop_app() -> Result<()> {
                 ..
             } => {
                 if window_id == main_window_id {
-                    logger.log("main-window-closed", "");
-                    ai_console_window = None;
-                    *control_flow = ControlFlow::Exit;
+                    save_current_window_state(&main_window);
+                    if has_tray {
+                        main_window.set_visible(false);
+                        logger.log("main-window-hidden-to-tray", "");
+                        if !has_notified_tray_hide {
+                            has_notified_tray_hide = true;
+                            send_windows_notification(
+                                "BossHelper 已隐藏到系统托盘",
+                                "程序仍在后台运行，双击右下角托盘图标可恢复窗口，右键可彻底退出。",
+                            );
+                        }
+                    } else {
+                        let _ = storage.flush();
+                        logger.log("main-window-closed", "");
+                        ai_console_window = None;
+                        *control_flow = ControlFlow::Exit;
+                    }
                 } else if ai_console_window
                     .as_ref()
                     .map(|(w, _, _)| w.id() == window_id)
@@ -285,8 +385,11 @@ pub fn run_desktop_app() -> Result<()> {
                     let _ = main_webview.evaluate_script(&script);
                 }
                 UserEvent::InjectBossJs => {
-                    let ext_boss_js = resolve_extension_dir().join("boss.js");
-                    if ext_boss_js.exists() {
+                    let ext_dir = resolve_extension_dir();
+                    let has_external_override = ext_dir.join("boss.js").exists()
+                        || ext_dir.join("content-scripts").join("content.css").exists()
+                        || ext_dir.join("assets").join("boss.css").exists();
+                    if has_external_override {
                         if let Ok(bundle) = ExtensionBundle::load_default() {
                             let _ = main_webview.evaluate_script(&bundle.build_boss_js_eval_script());
                             return;
@@ -298,10 +401,10 @@ pub fn run_desktop_app() -> Result<()> {
                     let _ = main_webview.load_url(&url);
                 }
                 UserEvent::FocusVerificationWindow(detail) => {
-                    if let Some(msg) = detail {
-                        logger.log("human-verification-required", &msg);
+                    if let Some(ref msg) = detail {
+                        logger.log("human-verification-required", msg);
                     }
-                    focus_verification_window(&main_window, &proxy);
+                    focus_verification_window(&main_window, &proxy, detail.as_deref());
                 }
                 UserEvent::ClearVerificationTopmost => {
                     main_window.set_always_on_top(false);
@@ -362,7 +465,20 @@ pub fn run_desktop_app() -> Result<()> {
                 }
                 UserEvent::MenuAction(action) => match action {
                     AppMenuAction::NavigateHome => {
+                        restore_and_focus_window(&main_window);
                         let _ = main_webview.load_url(START_URL);
+                    }
+                    AppMenuAction::NavigateJobs => {
+                        restore_and_focus_window(&main_window);
+                        let _ = main_webview.load_url(JOBS_URL);
+                    }
+                    AppMenuAction::NavigateChat => {
+                        restore_and_focus_window(&main_window);
+                        let _ = main_webview.load_url(CHAT_URL);
+                    }
+                    AppMenuAction::NavigateResume => {
+                        restore_and_focus_window(&main_window);
+                        let _ = main_webview.load_url(RESUME_URL);
                     }
                     AppMenuAction::Reload => {
                         let _ = main_webview.evaluate_script("location.reload();");
@@ -413,7 +529,52 @@ pub fn run_desktop_app() -> Result<()> {
                             }
                         }
                     }
+                    AppMenuAction::ExportBackup => {
+                        let _ = storage.flush();
+                        let default_name = default_backup_filename();
+                        if let Some(dest_zip) = show_save_backup_dialog(&default_name) {
+                            match export_backup_zip(&default_app_data_dir(), &dest_zip) {
+                                Ok(()) => show_message_box(
+                                    "备份成功",
+                                    &format!("已将配置与简历图片备份至：\n{}", dest_zip.display()),
+                                    false,
+                                ),
+                                Err(err) => show_message_box("备份失败", &format!("{err:#}"), true),
+                            }
+                        }
+                    }
+                    AppMenuAction::RestoreBackup => {
+                        if let Some(src_zip) = show_open_backup_dialog() {
+                            match restore_backup_zip(&src_zip, &default_app_data_dir()) {
+                                Ok(()) => {
+                                    let _ = storage.reload_from_disk();
+                                    let _ = main_webview.evaluate_script("location.reload();");
+                                    show_message_box(
+                                        "恢复成功",
+                                        "已恢复备份数据并刷新页面。",
+                                        false,
+                                    );
+                                }
+                                Err(err) => show_message_box("恢复失败", &format!("{err:#}"), true),
+                            }
+                        }
+                    }
+                    AppMenuAction::OpenLogsDir => {
+                        let _ = open::that(logger.log_dir());
+                    }
+                    AppMenuAction::OpenDataDir => {
+                        let _ = open::that(default_app_data_dir());
+                    }
+                    AppMenuAction::HideToTray => {
+                        save_current_window_state(&main_window);
+                        main_window.set_visible(false);
+                    }
+                    AppMenuAction::ShowMainWindow => {
+                        restore_and_focus_window(&main_window);
+                    }
                     AppMenuAction::Quit => {
+                        save_current_window_state(&main_window);
+                        let _ = storage.flush();
                         logger.log("app-quit", "menu quit requested");
                         ai_console_window = None;
                         *control_flow = ControlFlow::Exit;

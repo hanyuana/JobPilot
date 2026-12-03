@@ -6,6 +6,8 @@ use std::sync::Arc;
 use chrono::{SecondsFormat, Utc};
 use parking_lot::Mutex;
 
+const MAX_LOG_SIZE_BYTES: u64 = 2 * 1024 * 1024;
+
 #[derive(Clone, Debug)]
 pub struct RuntimeLogger {
     log_file: PathBuf,
@@ -33,6 +35,23 @@ impl RuntimeLogger {
         &self.log_file
     }
 
+    pub fn log_dir(&self) -> PathBuf {
+        self.log_file
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+
+    fn rotate_if_needed(&self) {
+        if let Ok(meta) = fs::metadata(&self.log_file) {
+            if meta.len() >= MAX_LOG_SIZE_BYTES {
+                let backup = self.log_file.with_extension("log.old");
+                let _ = fs::remove_file(&backup);
+                let _ = fs::rename(&self.log_file, &backup);
+            }
+        }
+    }
+
     pub fn log(&self, event: &str, detail: &str) {
         let _guard = self.write_lock.lock();
         if let Some(parent) = self.log_file.parent() {
@@ -41,6 +60,7 @@ impl RuntimeLogger {
                 return;
             }
         }
+        self.rotate_if_needed();
         let timestamp = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
         let line = format!("{timestamp} [{event}] {detail}\n");
         match OpenOptions::new()

@@ -1,10 +1,13 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
 
 use anyhow::{anyhow, Result};
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -101,11 +104,23 @@ impl StorageState {
     }
 }
 
-/// Thread-safe WXT-compatible extension storage backed by a JSON file on disk.
+/// Thread-safe WXT-compatible extension storage backed by a JSON file on disk
+/// with debounced background flushing and atomic Windows-safe retries.
 #[derive(Clone, Debug)]
 pub struct ExtensionStorage {
     storage_file: PathBuf,
     state: Arc<RwLock<StorageState>>,
+    dirty: Arc<AtomicBool>,
+    flush_scheduled: Arc<AtomicBool>,
+    flush_lock: Arc<Mutex<()>>,
+}
+
+impl Drop for ExtensionStorage {
+    fn drop(&mut self) {
+        if Arc::strong_count(&self.state) == 1 && self.dirty.load(Ordering::Acquire) {
+            let _ = self.flush();
+        }
+    }
 }
 
 impl ExtensionStorage {
@@ -114,16 +129,7 @@ impl ExtensionStorage {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let persisted = if path.exists() {
-            match fs::read_to_string(&path) {
-                Ok(raw) if !raw.trim().is_empty() => {
-                    serde_json::from_str::<PersistedAreas>(&raw).unwrap_or_default()
-                }
-                _ => PersistedAreas::default(),
-            }
-        } else {
-            PersistedAreas::default()
-        };
+        let persisted = Self::read_persisted_from_disk(&path);
 
         Ok(Self {
             storage_file: path,
@@ -131,7 +137,23 @@ impl ExtensionStorage {
                 persisted,
                 session: HashMap::new(),
             })),
+            dirty: Arc::new(AtomicBool::new(false)),
+            flush_scheduled: Arc::new(AtomicBool::new(false)),
+            flush_lock: Arc::new(Mutex::new(())),
         })
+    }
+
+    fn read_persisted_from_disk(path: &Path) -> PersistedAreas {
+        if path.exists() {
+            match fs::read_to_string(path) {
+                Ok(raw) if !raw.trim().is_empty() => {
+                    serde_json::from_str::<PersistedAreas>(&raw).unwrap_or_default()
+                }
+                _ => PersistedAreas::default(),
+            }
+        } else {
+            PersistedAreas::default()
+        }
     }
 
     pub fn default_app_storage() -> Result<Self> {
@@ -141,15 +163,75 @@ impl ExtensionStorage {
         Self::new(base_dir.join("BossHelper").join("storage.json"))
     }
 
-    fn persist_locked(&self, state: &StorageState) -> Result<()> {
+    pub fn storage_file_path(&self) -> &Path {
+        &self.storage_file
+    }
+
+    /// Reloads persisted areas from disk (used after restoring a backup).
+    pub fn reload_from_disk(&self) -> Result<()> {
+        let persisted = Self::read_persisted_from_disk(&self.storage_file);
+        let mut guard = self.state.write();
+        guard.persisted = persisted;
+        self.dirty.store(false, Ordering::Release);
+        Ok(())
+    }
+
+    fn write_snapshot_atomic(&self, persisted: &PersistedAreas) -> Result<()> {
+        let _flush_guard = self.flush_lock.lock();
         if let Some(parent) = self.storage_file.parent() {
             fs::create_dir_all(parent)?;
         }
         let tmp_path = self.storage_file.with_extension("json.tmp");
-        let serialized = serde_json::to_vec(&state.persisted)?;
+        let serialized = serde_json::to_vec(persisted)?;
         fs::write(&tmp_path, serialized)?;
-        fs::rename(&tmp_path, &self.storage_file)?;
+
+        let mut last_err = None;
+        for attempt in 0..4 {
+            match fs::rename(&tmp_path, &self.storage_file) {
+                Ok(()) => return Ok(()),
+                Err(err) => {
+                    last_err = Some(err);
+                    thread::sleep(Duration::from_millis(25 * (attempt + 1)));
+                }
+            }
+        }
+        // Fallback: direct overwrite if rename is still blocked by antivirus
+        if let Ok(bytes) = fs::read(&tmp_path) {
+            fs::write(&self.storage_file, bytes)?;
+            let _ = fs::remove_file(&tmp_path);
+            return Ok(());
+        }
+        Err(last_err.unwrap().into())
+    }
+
+    /// Immediately flushes any pending in-memory changes to disk.
+    pub fn flush(&self) -> Result<()> {
+        if !self.dirty.swap(false, Ordering::AcqRel) {
+            return Ok(());
+        }
+        let snapshot = self.state.read().persisted.clone();
+        if let Err(err) = self.write_snapshot_atomic(&snapshot) {
+            self.dirty.store(true, Ordering::Release);
+            return Err(err);
+        }
         Ok(())
+    }
+
+    fn schedule_flush(&self) {
+        self.dirty.store(true, Ordering::Release);
+        if self
+            .flush_scheduled
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        let storage_clone = self.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(150));
+            storage_clone.flush_scheduled.store(false, Ordering::Release);
+            let _ = storage_clone.flush();
+        });
     }
 
     /// Reads an item from storage, normalizing unprefixed keys to `sync:` and falling back to
@@ -178,8 +260,9 @@ impl ExtensionStorage {
         } else {
             map.insert(driver_key.to_string(), value);
         }
+        drop(guard);
         if area.is_persistent() {
-            self.persist_locked(&guard)?;
+            self.schedule_flush();
         }
         Ok(true)
     }
@@ -195,8 +278,9 @@ impl ExtensionStorage {
         if remove_meta {
             map.remove(&format!("{driver_key}$"));
         }
+        drop(guard);
         if area.is_persistent() {
-            self.persist_locked(&guard)?;
+            self.schedule_flush();
         }
         Ok(true)
     }
@@ -232,8 +316,9 @@ impl ExtensionStorage {
             }
         }
         map.insert(meta_key, Value::Object(current));
+        drop(guard);
         if area.is_persistent() {
-            self.persist_locked(&guard)?;
+            self.schedule_flush();
         }
         Ok(())
     }
@@ -241,8 +326,9 @@ impl ExtensionStorage {
     pub fn clear_area(&self, area: StorageArea) -> Result<()> {
         let mut guard = self.state.write();
         guard.area_map_mut(area).clear();
+        drop(guard);
         if area.is_persistent() {
-            self.persist_locked(&guard)?;
+            self.schedule_flush();
         }
         Ok(())
     }
@@ -300,6 +386,7 @@ mod tests {
                 storage.storage_get("session:ephemeral", None).unwrap(),
                 json!(42)
             );
+            storage.flush().unwrap();
         }
 
         // Reopen from disk: `sync` and `local` should persist, `session` should reset

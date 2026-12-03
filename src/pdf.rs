@@ -129,11 +129,10 @@ pub fn render_html_to_pdf_file(html: &str, output_pdf_path: &Path) -> Result<()>
     let browser = find_chromium_browser()
         .ok_or_else(|| anyhow!("未找到 Microsoft Edge 或 Chrome 浏览器用于生成 PDF"))?;
 
+    let ts = Utc::now().timestamp_nanos_opt().unwrap_or(0);
     let prepared_html = prepare_printable_html(html);
-    let temp_html_path = std::env::temp_dir().join(format!(
-        "boss_helper_resume_{}.html",
-        Utc::now().timestamp_nanos_opt().unwrap_or(0)
-    ));
+    let temp_html_path = std::env::temp_dir().join(format!("boss_helper_resume_{ts}.html"));
+    let temp_profile_dir = std::env::temp_dir().join(format!("boss_helper_pdf_profile_{ts}"));
     fs::write(&temp_html_path, prepared_html.as_bytes())?;
 
     if let Some(parent) = output_pdf_path.parent() {
@@ -144,16 +143,28 @@ pub fn render_html_to_pdf_file(html: &str, output_pdf_path: &Path) -> Result<()>
         .map(|u| u.to_string())
         .unwrap_or_else(|_| temp_html_path.to_string_lossy().to_string());
 
-    let status = Command::new(&browser)
-        .arg("--headless")
+    let mut cmd = Command::new(&browser);
+    cmd.arg("--headless=new")
         .arg("--disable-gpu")
+        .arg("--no-first-run")
+        .arg("--no-default-browser-check")
         .arg("--no-pdf-header-footer")
         .arg("--print-to-pdf-no-header")
+        .arg(format!("--user-data-dir={}", temp_profile_dir.display()))
         .arg(format!("--print-to-pdf={}", output_pdf_path.display()))
-        .arg(&file_url)
-        .status();
+        .arg(&file_url);
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let status = cmd.status();
 
     let _ = fs::remove_file(&temp_html_path);
+    let _ = fs::remove_dir_all(&temp_profile_dir);
 
     match status {
         Ok(st) if st.success() && output_pdf_path.exists() => Ok(()),
