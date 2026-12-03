@@ -26,6 +26,8 @@ pub const BOSS_PROXY_BYPASS_LIST: &str =
 pub enum WindowOpenDisposition {
     /// Load inside the existing BossHelper main window
     LoadInMainWindow(String),
+    /// Open in a dedicated Boss detail preview window (avoids interrupting auto-delivery)
+    OpenInDetailWindow(String),
     /// Open or focus the dedicated AI Console window and load this URL
     OpenInAiConsole(String),
     /// Delegate to the user's default system browser
@@ -110,10 +112,28 @@ pub fn is_trusted_ai_console_url(raw_url: &str) -> bool {
         .any(|domain| domain_matches(host, domain))
 }
 
+/// Checks if a Boss直聘 URL should open in a separate detail preview window rather than
+/// replacing the main auto-delivery page (e.g. job detail, company page, greet settings).
+pub fn is_boss_detail_popup_url(raw_url: &str) -> bool {
+    if !is_boss_url(raw_url) {
+        return false;
+    }
+    let Ok(parsed) = Url::parse(raw_url) else {
+        return false;
+    };
+    let path = parsed.path().to_ascii_lowercase();
+    path.starts_with("/job_detail/")
+        || path.starts_with("/gongsi/")
+        || path.starts_with("/web/geek/notify-set")
+}
+
 /// Decides how a popup / `window.open` request from the main window should be handled.
-/// Mirrors `window.webContents.setWindowOpenHandler` in `main.cjs`.
+/// Mirrors `window.webContents.setWindowOpenHandler` in `main.cjs`, while keeping detail
+/// popups in a separate preview window so active auto-delivery workflows are never disrupted.
 pub fn classify_main_window_open(raw_url: &str) -> WindowOpenDisposition {
-    if is_boss_url(raw_url) {
+    if is_boss_detail_popup_url(raw_url) {
+        WindowOpenDisposition::OpenInDetailWindow(raw_url.to_string())
+    } else if is_boss_url(raw_url) {
         WindowOpenDisposition::LoadInMainWindow(raw_url.to_string())
     } else if is_trusted_ai_console_url(raw_url) {
         WindowOpenDisposition::OpenInAiConsole(raw_url.to_string())
@@ -200,8 +220,20 @@ mod tests {
     fn test_classify_window_open() {
         assert_eq!(
             classify_main_window_open("https://www.zhipin.com/job_detail/123.html"),
-            WindowOpenDisposition::LoadInMainWindow(
+            WindowOpenDisposition::OpenInDetailWindow(
                 "https://www.zhipin.com/job_detail/123.html".to_string()
+            )
+        );
+        assert_eq!(
+            classify_main_window_open("https://www.zhipin.com/gongsi/abc.html"),
+            WindowOpenDisposition::OpenInDetailWindow(
+                "https://www.zhipin.com/gongsi/abc.html".to_string()
+            )
+        );
+        assert_eq!(
+            classify_main_window_open("https://www.zhipin.com/web/geek/jobs"),
+            WindowOpenDisposition::LoadInMainWindow(
+                "https://www.zhipin.com/web/geek/jobs".to_string()
             )
         );
         assert_eq!(

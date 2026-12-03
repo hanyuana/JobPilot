@@ -53,6 +53,8 @@ pub enum UserEvent {
     InjectBossJs,
     /// Navigate main WebView to a URL
     NavigateMain(String),
+    /// Open or focus a separate Boss detail preview window (job/company/settings)
+    OpenDetailWindow(String),
     /// Open or focus the AI Console window at the specified URL
     OpenAiConsole(String),
     /// Focus and flash the main window for human verification
@@ -330,6 +332,9 @@ pub fn run_desktop_app() -> Result<()> {
                 WindowOpenDisposition::LoadInMainWindow(target) => {
                     let _ = popup_proxy.send_event(UserEvent::NavigateMain(target));
                 }
+                WindowOpenDisposition::OpenInDetailWindow(target) => {
+                    let _ = popup_proxy.send_event(UserEvent::OpenDetailWindow(target));
+                }
                 WindowOpenDisposition::OpenInAiConsole(target) => {
                     let _ = popup_proxy.send_event(UserEvent::OpenAiConsole(target));
                 }
@@ -347,8 +352,9 @@ pub fn run_desktop_app() -> Result<()> {
         .build(&main_window)
         .context("初始化主 WebView 失败")?;
 
-    // State for the optional AI Console popup window (openAiConsole in main.cjs)
+    // State for optional secondary windows (AI Console & Boss detail preview)
     let mut ai_console_window: Option<(Window, WebView, WebContext)> = None;
+    let mut detail_preview_window: Option<(Window, WebView)> = None;
     let mut zoom_factor: f64 = 1.0;
     let mut has_notified_tray_hide = false;
     let has_tray = _tray_icon.is_some();
@@ -382,6 +388,7 @@ pub fn run_desktop_app() -> Result<()> {
                         let _ = storage.flush();
                         logger.log("main-window-closed", "");
                         ai_console_window = None;
+                        detail_preview_window = None;
                         *control_flow = ControlFlow::Exit;
                     }
                 } else if ai_console_window
@@ -390,6 +397,12 @@ pub fn run_desktop_app() -> Result<()> {
                     == Some(true)
                 {
                     ai_console_window = None;
+                } else if detail_preview_window
+                    .as_ref()
+                    .map(|(w, _)| w.id() == window_id)
+                    == Some(true)
+                {
+                    detail_preview_window = None;
                 }
             }
             Event::UserEvent(user_event) => match user_event {
@@ -411,6 +424,46 @@ pub fn run_desktop_app() -> Result<()> {
                 }
                 UserEvent::NavigateMain(url) => {
                     let _ = main_webview.load_url(&url);
+                }
+                UserEvent::OpenDetailWindow(url) => {
+                    if let Some((ref win, ref webview)) = detail_preview_window {
+                        restore_and_focus_window(win);
+                        let _ = webview.load_url(&url);
+                        return;
+                    }
+                    let detail_win_res = WindowBuilder::new()
+                        .with_title("BOSS 详情预览")
+                        .with_inner_size(LogicalSize::new(1120.0, 800.0))
+                        .with_min_inner_size(LogicalSize::new(800.0, 600.0))
+                        .with_window_icon(app_icon.clone())
+                        .build(event_loop_target);
+                    let Ok(detail_win) = detail_win_res else {
+                        let _ = open::that(&url);
+                        return;
+                    };
+                    let detail_popup_proxy = proxy.clone();
+                    let detail_builder = WebViewBuilder::new_with_web_context(&mut main_web_context)
+                        .with_url(&url)
+                        .with_new_window_req_handler(move |next_url: String, _features| {
+                            if is_boss_url(&next_url) {
+                                let _ = detail_popup_proxy
+                                    .send_event(UserEvent::OpenDetailWindow(next_url));
+                            } else {
+                                let _ = open::that(&next_url);
+                            }
+                            NewWindowResponse::Deny
+                        });
+                    #[cfg(target_os = "windows")]
+                    let detail_builder = detail_builder.with_additional_browser_args(&browser_args);
+
+                    match detail_builder.build(&detail_win) {
+                        Ok(detail_wv) => {
+                            detail_preview_window = Some((detail_win, detail_wv));
+                        }
+                        Err(_) => {
+                            let _ = open::that(&url);
+                        }
+                    }
                 }
                 UserEvent::FocusVerificationWindow(detail) => {
                     if let Some(ref msg) = detail {
@@ -607,6 +660,7 @@ pub fn run_desktop_app() -> Result<()> {
                         let _ = storage.flush();
                         logger.log("app-quit", "menu quit requested");
                         ai_console_window = None;
+                        detail_preview_window = None;
                         *control_flow = ControlFlow::Exit;
                     }
                     AppMenuAction::ZoomReset => {
