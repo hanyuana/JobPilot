@@ -1,5 +1,3 @@
-use crate::url_policy::BOSS_PROXY_BYPASS_LIST;
-
 /// Default WebView2 flags passed by `wry` that must be preserved when customizing
 /// `with_additional_browser_args`.
 const WRY_DEFAULT_BROWSER_ARGS: &str =
@@ -214,19 +212,13 @@ pub fn detect_system_proxy() -> Option<SystemProxyConfig> {
     detect_windows_registry_proxy().or_else(detect_env_proxy)
 }
 
-/// Builds WebView2 additional browser arguments for the BossHelper main window:
-/// - When a system proxy is active: keeps `--proxy-server=<system_proxy>` for AI API requests,
-///   while adding `--proxy-bypass-list=<BOSS_PROXY_BYPASS_LIST>` so all Boss直聘 domains
-///   bypass the proxy port and connect directly.
-/// - When no system proxy is active: passes `--no-proxy-server` to ensure pure direct connection.
-pub fn build_boss_webview_browser_args(system_proxy: Option<&SystemProxyConfig>) -> String {
-    match system_proxy {
-        Some(cfg) => format!(
-            "{WRY_DEFAULT_BROWSER_ARGS} --proxy-server=\"{}\" --proxy-bypass-list=\"{BOSS_PROXY_BYPASS_LIST}\"",
-            cfg.raw_server
-        ),
-        None => format!("{WRY_DEFAULT_BROWSER_ARGS} --no-proxy-server"),
-    }
+/// Builds WebView2 additional browser arguments for the BossHelper main window.
+/// Always passes `--no-proxy-server` so Boss直聘 pages AND all third-party captcha/login
+/// widgets (Aliyun/Geetest/WeChat QR/CDN) bypass system proxy ports and connect 100% directly.
+/// Meanwhile, background AI API requests (`BackgroundHttpClient`) and the separate AI Console
+/// window still follow the Windows system proxy automatically.
+pub fn build_boss_webview_browser_args(_system_proxy: Option<&SystemProxyConfig>) -> String {
+    format!("{WRY_DEFAULT_BROWSER_ARGS} --no-proxy-server")
 }
 
 #[cfg(test)]
@@ -258,16 +250,14 @@ mod tests {
     }
 
     #[test]
-    fn test_build_boss_webview_browser_args_with_and_without_proxy() {
+    fn test_build_boss_webview_browser_args_always_direct() {
         let direct_args = build_boss_webview_browser_args(None);
         assert!(direct_args.contains("--no-proxy-server"));
         assert!(direct_args.contains("msSmartScreenProtection"));
 
         let cfg = parse_proxy_server("127.0.0.1:7890").unwrap();
-        let split_args = build_boss_webview_browser_args(Some(&cfg));
-        assert!(split_args.contains("--proxy-server=\"127.0.0.1:7890\""));
-        assert!(split_args.contains("--proxy-bypass-list=\""));
-        assert!(split_args.contains("*.zhipin.com"));
-        assert!(split_args.contains("*.bosszhipin.com"));
+        let with_proxy_args = build_boss_webview_browser_args(Some(&cfg));
+        assert!(with_proxy_args.contains("--no-proxy-server"));
+        assert!(!with_proxy_args.contains("--proxy-server"));
     }
 }
