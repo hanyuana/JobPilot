@@ -1,3 +1,4 @@
+pub mod ai_proxy;
 pub mod backup;
 pub mod bridge;
 pub mod comctx;

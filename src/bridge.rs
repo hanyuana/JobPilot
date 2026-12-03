@@ -7,6 +7,7 @@ use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::ai_proxy::AiFetchRequest;
 use crate::comctx::ComctxMessage;
 use crate::pdf::PdfSaveResult;
 
@@ -48,6 +49,9 @@ pub enum IpcRequest {
     /// Forwards keyboard shortcuts pressed inside WebView2 to the Rust menu handler
     #[serde(rename = "boss:shortcut")]
     Shortcut { action: String },
+    /// Transparent CORS-free & system-proxy-aware streaming AI fetch request
+    #[serde(rename = "ai:fetch")]
+    AiFetch(AiFetchRequest),
 }
 
 /// Locates an external `resources/extension` directory if present next to the executable or working directory.
@@ -251,6 +255,159 @@ impl ExtensionBundle {
       requestId: requestId,
       result: result
     }}, '*');
+  }};
+
+  // 2b. Transparent streaming AI fetch proxy (eliminates CORS & routes AI APIs via system proxy)
+  var nativeFetch = window.fetch.bind(window);
+  var aiFetchPending = new Map();
+  var aiFetchSeq = 0;
+
+  function b64ToBytes(b64) {{
+    var bin = atob(b64);
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }}
+
+  window.__BOSS_HELPER_AI_FETCH_START__ = function(id, status, statusText, headersObj) {{
+    var entry = aiFetchPending.get(id);
+    if (!entry) return;
+    var stream = new ReadableStream({{
+      start: function(controller) {{
+        entry.controller = controller;
+      }},
+      cancel: function() {{
+        aiFetchPending.delete(id);
+      }}
+    }});
+    entry.resolve(new Response(stream, {{
+      status: status || 200,
+      statusText: statusText || '',
+      headers: headersObj || {{}}
+    }}));
+  }};
+
+  window.__BOSS_HELPER_AI_FETCH_CHUNK__ = function(id, b64) {{
+    var entry = aiFetchPending.get(id);
+    if (!entry || !entry.controller) return;
+    try {{
+      entry.controller.enqueue(b64ToBytes(b64));
+    }} catch (_) {{}}
+  }};
+
+  window.__BOSS_HELPER_AI_FETCH_END__ = function(id) {{
+    var entry = aiFetchPending.get(id);
+    if (!entry) return;
+    aiFetchPending.delete(id);
+    try {{
+      if (entry.controller) entry.controller.close();
+    }} catch (_) {{}}
+  }};
+
+  window.__BOSS_HELPER_AI_FETCH_ERROR__ = function(id, errMsg) {{
+    var entry = aiFetchPending.get(id);
+    if (!entry) return;
+    aiFetchPending.delete(id);
+    var err = new TypeError(errMsg || 'AI fetch failed');
+    if (entry.controller) {{
+      try {{ entry.controller.error(err); }} catch (_) {{}}
+    }} else {{
+      entry.reject(err);
+    }}
+  }};
+
+  function shouldProxyAiFetch(urlStr, headersObj) {{
+    try {{
+      var u = new URL(urlStr, location.href);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+      var h = u.hostname.toLowerCase();
+      if (h === 'zhipin.com' || h.endsWith('.zhipin.com') ||
+          h === 'bosszhipin.com' || h.endsWith('.bosszhipin.com') ||
+          h === 'zhipin.cn' || h.endsWith('.zhipin.cn')) {{
+        return false;
+      }}
+      var p = u.pathname.toLowerCase();
+      if (p.includes('/chat/completions') || p.includes('/responses') ||
+          p.includes('/completions') || p.includes('/v1/models')) {{
+        return true;
+      }}
+      for (var k in headersObj) {{
+        if (k.toLowerCase() === 'authorization' && /^bearer\s+/i.test(String(headersObj[k] || ''))) {{
+          return true;
+        }}
+      }}
+      return false;
+    }} catch (_) {{
+      return false;
+    }}
+  }}
+
+  window.fetch = function(input, init) {{
+    try {{
+      var urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+      var method = (init && init.method) || (input && input.method) || 'GET';
+      var headersObj = {{}};
+      var rawHeaders = (init && init.headers) || (input && input.headers);
+      if (rawHeaders instanceof Headers) {{
+        rawHeaders.forEach(function(v, k) {{ headersObj[k] = v; }});
+      }} else if (Array.isArray(rawHeaders)) {{
+        rawHeaders.forEach(function(pair) {{ if (pair && pair.length >= 2) headersObj[pair[0]] = String(pair[1]); }});
+      }} else if (rawHeaders && typeof rawHeaders === 'object') {{
+        Object.keys(rawHeaders).forEach(function(k) {{ headersObj[k] = String(rawHeaders[k]); }});
+      }}
+
+      if (!shouldProxyAiFetch(urlStr, headersObj)) {{
+        return nativeFetch(input, init);
+      }}
+
+      var bodyPromise = Promise.resolve(null);
+      if (init && init.body != null) {{
+        if (typeof init.body === 'string') {{
+          bodyPromise = Promise.resolve(init.body);
+        }} else if (init.body instanceof URLSearchParams) {{
+          bodyPromise = Promise.resolve(init.body.toString());
+        }} else if (typeof Blob !== 'undefined' && init.body instanceof Blob) {{
+          bodyPromise = init.body.text();
+        }} else {{
+          bodyPromise = Promise.resolve(String(init.body));
+        }}
+      }}
+
+      return bodyPromise.then(function(bodyText) {{
+        return new Promise(function(resolve, reject) {{
+          var reqId = 'aifetch-' + (++aiFetchSeq) + '-' + Date.now();
+          aiFetchPending.set(reqId, {{ resolve: resolve, reject: reject, controller: null }});
+          if (init && init.signal) {{
+            if (init.signal.aborted) {{
+              aiFetchPending.delete(reqId);
+              reject(new DOMException('The operation was aborted.', 'AbortError'));
+              return;
+            }}
+            init.signal.addEventListener('abort', function() {{
+              var entry = aiFetchPending.get(reqId);
+              if (!entry) return;
+              aiFetchPending.delete(reqId);
+              var abortErr = new DOMException('The operation was aborted.', 'AbortError');
+              if (entry.controller) {{
+                try {{ entry.controller.error(abortErr); }} catch (_) {{}}
+              }} else {{
+                entry.reject(abortErr);
+              }}
+            }}, {{ once: true }});
+          }}
+          postIpc({{
+            kind: 'ai:fetch',
+            requestId: reqId,
+            url: new URL(urlStr, location.href).href,
+            method: String(method).toUpperCase(),
+            headers: headersObj,
+            body: bodyText
+          }});
+        }});
+      }});
+    }} catch (_) {{
+      return nativeFetch(input, init);
+    }}
   }};
 
   function mountStylesAndRequestBossJs() {{

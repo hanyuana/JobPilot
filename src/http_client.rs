@@ -105,7 +105,7 @@ impl BackgroundHttpClient {
 
     /// Selects the direct client for Boss/local URLs, or a cached system-proxy client
     /// for AI API URLs when a system proxy is enabled.
-    fn select_client_for_url(&self, url: &str) -> Client {
+    pub fn client_for_url(&self, url: &str) -> Client {
         if is_boss_direct_url(url) || is_local_url(url) {
             return self.direct_client.clone();
         }
@@ -145,7 +145,7 @@ impl BackgroundHttpClient {
             .map_err(|e| anyhow!("无效的 HTTP 方法 {method_str}: {e}"))?;
 
         let timeout_secs = req.timeout.unwrap_or(18.0).clamp(1.0, 600.0);
-        let client = self.select_client_for_url(&req.url);
+        let client = self.client_for_url(&req.url);
         let mut builder = client
             .request(method, &req.url)
             .timeout(Duration::from_secs_f64(timeout_secs));

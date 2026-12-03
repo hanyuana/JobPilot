@@ -17,6 +17,7 @@ use tao::platform::windows::WindowExtWindows;
 #[cfg(target_os = "windows")]
 use wry::WebViewBuilderExtWindows;
 
+use crate::ai_proxy::{diagnose_ai_models, execute_streaming_ai_fetch};
 use crate::backup::{
     default_app_data_dir, default_backup_filename, export_backup_zip, restore_backup_zip,
 };
@@ -142,6 +143,8 @@ pub fn run_desktop_app() -> Result<()> {
     let image_store = ImageStore::default_app_store()
         .context("初始化图片缓存库失败")?;
     let http_client = BackgroundHttpClient::new();
+    let ipc_http_client = http_client.clone();
+    let diag_http_client = http_client.clone();
     let comctx_provider = Arc::new(
         ComctxProvider::new(storage.clone(), image_store, http_client, logger.clone())
             .with_notify_handler(Arc::new(|payload| {
@@ -295,6 +298,15 @@ pub fn run_desktop_app() -> Result<()> {
                     if let Some(menu_act) = mapped {
                         let _ = ipc_proxy.send_event(UserEvent::MenuAction(menu_act));
                     }
+                }
+                IpcRequest::AiFetch(ai_req) => {
+                    let client = ipc_http_client.clone();
+                    let proxy_clone = ipc_proxy.clone();
+                    thread::spawn(move || {
+                        execute_streaming_ai_fetch(&client, ai_req, |js| {
+                            let _ = proxy_clone.send_event(UserEvent::EvaluateMainJs(js));
+                        });
+                    });
                 }
             }
         })
@@ -564,6 +576,24 @@ pub fn run_desktop_app() -> Result<()> {
                     }
                     AppMenuAction::OpenDataDir => {
                         let _ = open::that(default_app_data_dir());
+                    }
+                    AppMenuAction::DiagnoseAiModels => {
+                        let st = storage.clone();
+                        let client = diag_http_client.clone();
+                        thread::spawn(move || {
+                            let report = diagnose_ai_models(&st, &client);
+                            show_message_box("AI 模型一键诊断与测速", &report, false);
+                        });
+                    }
+                    AppMenuAction::OpenDeepSeekConsole => {
+                        let _ = proxy.send_event(UserEvent::OpenAiConsole(
+                            "https://platform.deepseek.com/api_keys".to_string(),
+                        ));
+                    }
+                    AppMenuAction::OpenDoubaoConsole => {
+                        let _ = proxy.send_event(UserEvent::OpenAiConsole(
+                            "https://console.volcengine.com/ark/apiKey".to_string(),
+                        ));
                     }
                     AppMenuAction::HideToTray => {
                         save_current_window_state(&main_window);

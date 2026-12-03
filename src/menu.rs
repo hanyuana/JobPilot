@@ -15,6 +15,9 @@ pub const MENU_ID_BACKUP_EXPORT: &str = "bosshelper.backup_export";
 pub const MENU_ID_BACKUP_RESTORE: &str = "bosshelper.backup_restore";
 pub const MENU_ID_OPEN_LOGS: &str = "bosshelper.open_logs";
 pub const MENU_ID_OPEN_DATA: &str = "bosshelper.open_data";
+pub const MENU_ID_AI_DIAGNOSE: &str = "bosshelper.ai_diagnose";
+pub const MENU_ID_AI_DEEPSEEK: &str = "bosshelper.ai_deepseek";
+pub const MENU_ID_AI_DOUBAO: &str = "bosshelper.ai_doubao";
 pub const MENU_ID_HIDE_TO_TRAY: &str = "bosshelper.hide_to_tray";
 pub const MENU_ID_SHOW_WINDOW: &str = "bosshelper.show_window";
 pub const MENU_ID_QUIT: &str = "bosshelper.quit";
@@ -38,6 +41,9 @@ pub enum AppMenuAction {
     RestoreBackup,
     OpenLogsDir,
     OpenDataDir,
+    DiagnoseAiModels,
+    OpenDeepSeekConsole,
+    OpenDoubaoConsole,
     HideToTray,
     ShowMainWindow,
     Quit,
@@ -63,6 +69,9 @@ impl AppMenuAction {
             MENU_ID_BACKUP_RESTORE => Some(Self::RestoreBackup),
             MENU_ID_OPEN_LOGS => Some(Self::OpenLogsDir),
             MENU_ID_OPEN_DATA => Some(Self::OpenDataDir),
+            MENU_ID_AI_DIAGNOSE => Some(Self::DiagnoseAiModels),
+            MENU_ID_AI_DEEPSEEK => Some(Self::OpenDeepSeekConsole),
+            MENU_ID_AI_DOUBAO => Some(Self::OpenDoubaoConsole),
             MENU_ID_HIDE_TO_TRAY => Some(Self::HideToTray),
             MENU_ID_SHOW_WINDOW => Some(Self::ShowMainWindow),
             MENU_ID_QUIT => Some(Self::Quit),
@@ -178,7 +187,19 @@ pub fn build_application_menu() -> Result<Menu> {
         &item_open_logs,
     ])?;
 
-    // 4. 编辑 menu
+    // 4. AI 助手 menu
+    let ai_submenu = Submenu::new("AI", true);
+    let item_ai_diagnose = MenuItem::with_id(MENU_ID_AI_DIAGNOSE, "一键诊断与测速", true, None);
+    let item_ai_deepseek = MenuItem::with_id(MENU_ID_AI_DEEPSEEK, "打开 DeepSeek 控制台", true, None);
+    let item_ai_doubao = MenuItem::with_id(MENU_ID_AI_DOUBAO, "打开豆包方舟控制台", true, None);
+    ai_submenu.append_items(&[
+        &item_ai_diagnose,
+        &PredefinedMenuItem::separator(),
+        &item_ai_deepseek,
+        &item_ai_doubao,
+    ])?;
+
+    // 5. 编辑 menu
     let edit_submenu = Submenu::new("编辑", true);
     edit_submenu.append_items(&[
         &PredefinedMenuItem::undo(Some("撤销")),
@@ -228,6 +249,7 @@ pub fn build_application_menu() -> Result<Menu> {
         &boss_submenu,
         &nav_submenu,
         &data_submenu,
+        &ai_submenu,
         &edit_submenu,
         &view_submenu,
     ])?;
