@@ -13,6 +13,8 @@ use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder};
 
 #[cfg(target_os = "windows")]
 use tao::platform::windows::WindowExtWindows;
+#[cfg(target_os = "windows")]
+use wry::WebViewBuilderExtWindows;
 
 use crate::bridge::{
     format_comctx_delivery_js, format_pdf_result_delivery_js, resolve_app_icon_path,
@@ -26,6 +28,7 @@ use crate::installer::{create_desktop_shortcut_for_current_exe, export_editable_
 use crate::logger::RuntimeLogger;
 use crate::menu::{build_application_menu, AppMenuAction};
 use crate::pdf::{handle_save_pdf_with_picker, render_html_to_pdf_file, PdfSaveRequest};
+use crate::proxy::{build_boss_webview_browser_args, detect_system_proxy};
 use crate::storage::ExtensionStorage;
 use crate::url_policy::{
     classify_ai_window_open, classify_main_window_open, is_boss_url, is_trusted_ai_console_url,
@@ -146,7 +149,17 @@ pub fn run_desktop_app() -> Result<()> {
     let nav_proxy = proxy.clone();
     let popup_proxy = proxy.clone();
 
-    let main_webview = WebViewBuilder::new_with_web_context(&mut main_web_context)
+    // Split-routing: Boss直聘 domains bypass proxy ports (direct), while AI APIs follow system proxy.
+    let system_proxy = detect_system_proxy();
+    let browser_args = build_boss_webview_browser_args(system_proxy.as_ref());
+    logger.log(
+        "proxy-policy",
+        &format!(
+            "split-routing (boss=direct, ai=system-proxy) args={browser_args}"
+        ),
+    );
+
+    let main_webview_builder = WebViewBuilder::new_with_web_context(&mut main_web_context)
         .with_url(START_URL)
         .with_devtools(true)
         .with_initialization_script(&init_script)
@@ -230,7 +243,12 @@ pub fn run_desktop_app() -> Result<()> {
                 }
             }
             NewWindowResponse::Deny
-        })
+        });
+
+    #[cfg(target_os = "windows")]
+    let main_webview_builder = main_webview_builder.with_additional_browser_args(&browser_args);
+
+    let main_webview = main_webview_builder
         .build(&main_window)
         .context("初始化主 WebView 失败")?;
 

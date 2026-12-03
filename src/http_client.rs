@@ -1,11 +1,19 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, Result};
+use parking_lot::Mutex;
 use reqwest::blocking::Client;
-use reqwest::Method;
+use reqwest::{Method, Proxy};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use url::Url;
+
+use crate::proxy::{detect_system_proxy, SystemProxyConfig};
+use crate::url_policy::is_boss_direct_url;
+
+const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RequestData {
@@ -33,10 +41,52 @@ pub struct BackgroundRequest {
     pub headers: Option<HashMap<String, Value>>,
 }
 
+fn is_local_url(raw_url: &str) -> bool {
+    let Ok(parsed) = Url::parse(raw_url) else {
+        return false;
+    };
+    matches!(
+        parsed.host_str(),
+        Some("localhost" | "127.0.0.1" | "::1" | "[::1]")
+    )
+}
+
+fn build_direct_client() -> Client {
+    Client::builder()
+        .user_agent(DEFAULT_USER_AGENT)
+        .no_proxy()
+        .build()
+        .unwrap_or_else(|_| Client::new())
+}
+
+fn build_proxied_client(cfg: &SystemProxyConfig) -> Result<Client> {
+    let mut builder = Client::builder()
+        .user_agent(DEFAULT_USER_AGENT)
+        .no_proxy();
+
+    if let Some(all) = &cfg.all_proxy {
+        builder = builder.proxy(Proxy::all(all)?);
+    } else {
+        if let Some(http) = &cfg.http_proxy {
+            builder = builder.proxy(Proxy::http(http)?);
+        }
+        if let Some(https) = &cfg.https_proxy {
+            builder = builder.proxy(Proxy::https(https)?);
+        }
+    }
+
+    Ok(builder.build()?)
+}
+
 /// CORS-free background HTTP client replacing `_e.prototype.request` in `background.js`.
+/// Implements split-routing:
+/// - Boss直聘 domains & localhost always connect directly (bypass proxy ports).
+/// - AI model APIs & other external endpoints automatically follow the Windows system proxy
+///   (if enabled) and fall back to direct connection when no system proxy is active.
 #[derive(Clone, Debug)]
 pub struct BackgroundHttpClient {
-    client: Client,
+    direct_client: Client,
+    cached_proxy_client: Arc<Mutex<Option<(SystemProxyConfig, Client)>>>,
 }
 
 impl Default for BackgroundHttpClient {
@@ -47,11 +97,37 @@ impl Default for BackgroundHttpClient {
 
 impl BackgroundHttpClient {
     pub fn new() -> Self {
-        let client = Client::builder()
-            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36")
-            .build()
-            .unwrap_or_else(|_| Client::new());
-        Self { client }
+        Self {
+            direct_client: build_direct_client(),
+            cached_proxy_client: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    /// Selects the direct client for Boss/local URLs, or a cached system-proxy client
+    /// for AI API URLs when a system proxy is enabled.
+    fn select_client_for_url(&self, url: &str) -> Client {
+        if is_boss_direct_url(url) || is_local_url(url) {
+            return self.direct_client.clone();
+        }
+
+        let Some(proxy_cfg) = detect_system_proxy() else {
+            return self.direct_client.clone();
+        };
+
+        let mut cache = self.cached_proxy_client.lock();
+        if let Some((cached_cfg, client)) = cache.as_ref() {
+            if cached_cfg == &proxy_cfg {
+                return client.clone();
+            }
+        }
+
+        match build_proxied_client(&proxy_cfg) {
+            Ok(client) => {
+                *cache = Some((proxy_cfg, client.clone()));
+                client
+            }
+            Err(_) => self.direct_client.clone(),
+        }
     }
 
     /// Executes a background HTTP request and returns either parsed JSON or text.
@@ -69,8 +145,8 @@ impl BackgroundHttpClient {
             .map_err(|e| anyhow!("无效的 HTTP 方法 {method_str}: {e}"))?;
 
         let timeout_secs = req.timeout.unwrap_or(18.0).clamp(1.0, 600.0);
-        let mut builder = self
-            .client
+        let client = self.select_client_for_url(&req.url);
+        let mut builder = client
             .request(method, &req.url)
             .timeout(Duration::from_secs_f64(timeout_secs));
 

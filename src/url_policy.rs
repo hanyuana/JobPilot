@@ -12,6 +12,11 @@ const TRUSTED_AI_DOMAINS: &[&str] = &[
     "amap.com",
 ];
 
+const BOSS_DIRECT_DOMAINS: &[&str] = &["zhipin.com", "bosszhipin.com", "zhipin.cn"];
+
+pub const BOSS_PROXY_BYPASS_LIST: &str =
+    "*.zhipin.com;zhipin.com;*.bosszhipin.com;bosszhipin.com;*.zhipin.cn;zhipin.cn;<local>";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WindowOpenDisposition {
     /// Load inside the existing BossHelper main window
@@ -47,6 +52,23 @@ pub fn is_boss_url(raw_url: &str) -> bool {
         return false;
     };
     domain_matches(host, "zhipin.com")
+}
+
+/// Checks if a URL belongs to Boss直聘 web/CDN domains that must always bypass proxy ports
+/// and connect directly (`zhipin.com`, `bosszhipin.com`, `zhipin.cn`).
+pub fn is_boss_direct_url(raw_url: &str) -> bool {
+    let Ok(parsed) = Url::parse(raw_url) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "http" | "https" | "ws" | "wss") {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    BOSS_DIRECT_DOMAINS
+        .iter()
+        .any(|domain| domain_matches(host, domain))
 }
 
 /// Checks if a URL belongs to a trusted AI/map platform console over HTTPS.
@@ -120,6 +142,17 @@ mod tests {
         assert!(!is_boss_url("https://fakezhipin.com/"));
         assert!(!is_boss_url("https://zhipin.com.evil.com/"));
         assert!(!is_boss_url("not a url"));
+    }
+
+    #[test]
+    fn test_is_boss_direct_url() {
+        assert!(is_boss_direct_url("https://www.zhipin.com/web/geek/job-recommend"));
+        assert!(is_boss_direct_url("https://img.bosszhipin.com/beijin/mcs/banner/test.jpg"));
+        assert!(is_boss_direct_url("wss://ws.zhipin.com/chatws"));
+        assert!(is_boss_direct_url("https://zhipin.cn/"));
+        assert!(!is_boss_direct_url("https://api.openai.com/v1/chat/completions"));
+        assert!(!is_boss_direct_url("https://api.deepseek.com/chat/completions"));
+        assert!(!is_boss_direct_url("https://fakezhipin.com/"));
     }
 
     #[test]
