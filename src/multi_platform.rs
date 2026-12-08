@@ -12,42 +12,52 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
   if (host === 'liepin.com' || host.endsWith('.liepin.com')) {
     platform = {
       name: '猎聘',
-      cardSelectors: '.job-card-pc-container,.job-list-item,[data-selector="job-card"]',
-      titleSelectors: '.job-title-box,.ellipsis-1,a[href*="/job/"],a[href*="/a/"]',
-      applyBtnRe: /^(立即沟通|聊一聊|投递简历|立即投递|申请职位)$/,
-      doneBtnRe: /(已沟通|已投递|已申请|继续沟通)/
+      cardSelectors: '.job-card-pc-container,.job-list-item,[data-selector="job-card"],.job-card-left-box',
+      titleSelectors: '.job-title-box .ellipsis-1,.job-title-box,.ellipsis-1,a[href*="/job/"],a[href*="/a/"]',
+      companySelectors: '.company-name,.job-company-info-box .ellipsis-1,[class*="company-name"],a[href*="/company/"]',
+      applyBtnRe: /^(立即沟通|聊一聊|和TA聊聊|投递简历|立即投递|申请职位)$/,
+      doneBtnRe: /(已沟通|已投递|已申请|继续沟通)/,
+      confirmModalRe: /^(确认投递|立即投递|发送简历|投递简历|确定|确认)$/
     };
   } else if (host === 'iguopin.com' || host.endsWith('.iguopin.com')) {
     platform = {
       name: '国聘',
       cardSelectors: '.job-item,.position-item,.job-card,.el-card',
       titleSelectors: '.job-name,.position-name,a[href*="/job/"],h3,h4',
+      companySelectors: '.company-name,.org-name,[class*="company"]',
       applyBtnRe: /^(投递简历|立即投递|立即申请|申请职位|投递)$/,
-      doneBtnRe: /(已投递|已申请)/
+      doneBtnRe: /(已投递|已申请)/,
+      confirmModalRe: /^(确认投递|立即投递|确定)$/
     };
   } else if (host === 'yingjiesheng.com' || host.endsWith('.yingjiesheng.com')) {
     platform = {
       name: '应届生求职网',
       cardSelectors: '.job-item,.list-item,.search-list-item,.joblist-item',
       titleSelectors: '.job-name,.title,a[href*="/job"],h3,h4',
+      companySelectors: '.company-name,.corp-name,[class*="company"]',
       applyBtnRe: /^(立即申请|申请职位|投递简历|立即投递)$/,
-      doneBtnRe: /(已申请|已投递)/
+      doneBtnRe: /(已申请|已投递)/,
+      confirmModalRe: /^(确认投递|立即申请|确定)$/
     };
   } else if (host === 'zhaopin.com' || host.endsWith('.zhaopin.com')) {
     platform = {
       name: '智联招聘',
-      cardSelectors: '.joblist-box__item,.positionlist__item,.jobinfo',
-      titleSelectors: '.jobinfo__name,.iteminfo__line1__jobname__name,a[href*="jobdetail"]',
-      applyBtnRe: /^(立即投递|投递简历|申请职位|立即沟通|打招呼)$/,
-      doneBtnRe: /(已投递|已申请|已沟通)/
+      cardSelectors: '.joblist-box__item,.positionlist__item,.jobinfo,.position-card',
+      titleSelectors: '.jobinfo__name,.iteminfo__line1__jobname__name,.position-card__job-name,a[href*="jobdetail"]',
+      companySelectors: '.companyinfo__name,.iteminfo__line1__compname__name,.company-name,a[href*="company"]',
+      applyBtnRe: /^(申请职位|立即申请|立即投递|投递简历|立即沟通|打招呼)$/,
+      doneBtnRe: /(已投递|已申请|已沟通)/,
+      confirmModalRe: /^(确认投递|立即申请|投递简历|确定|确认)$/
     };
   } else if (host === '51job.com' || host.endsWith('.51job.com')) {
     platform = {
       name: '前程无忧 51Job',
       cardSelectors: '.joblist-item,.j_joblist .e,.sensors_exposure',
       titleSelectors: '.jname,.job-name,a[href*="/job/"]',
+      companySelectors: '.cname,.company-name,[class*="company"]',
       applyBtnRe: /^(申请职位|立即申请|投递简历|立即投递|聊一聊)$/,
-      doneBtnRe: /(已申请|已投递)/
+      doneBtnRe: /(已申请|已投递)/,
+      confirmModalRe: /^(确认投递|立即申请|确定)$/
     };
   }
 
@@ -55,6 +65,35 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
   window.__BH_MULTI_PLATFORM_HELPER__ = true;
 
   var OUTSOURCE_RE = /软通动力|中软国际|法本|博彦|文思海辉|东软|润和软件|诚迈科技|德科|科锐|锐仕方达|中科创达|微创软件|纬创软件|汉得信息|神州信息|神州数码|宇信科技|高伟达|中科软|佰钧成|亿达|柯莱特|华路时代|易思博|科蓝|长亮科技|信雅达|南天信息|FESCO|外企德科|万宝盛华|任仕达|中智|人力派遣|劳务派遣|外包|驻场|派驻|外派|华为OD|某大型|某知名|某互联网|free岗|freelance|兼职|短期|外聘|\d+\s*个月/i;
+  var SOFT_WHITELIST_RE = /前端|后端|全栈|开发|研发|架构|程序员|软件|web|h5|vue|react|angular|node|typescript|javascript|小程序|uniapp|flutter|java|python|golang|\bgo\b|rust|c\+\+|c#|php|android|ios|算法|大模型|ai|测试|qa|运维|devops|dba|数据|安全|技术|工程师/i;
+  var NON_TECH_TITLE_RE = /汽车美容|汽车维修|汽车销售|汽修|美容师|美发|美甲|纹绣|洗车|贴膜|打蜡|钣金|喷漆|机修|修理工|维修工|司机|货车|代驾|外卖|快递|骑手|保安|保洁|阿姨|月嫂|育儿嫂|护工|厨师|切配|洗碗|服务员|迎宾|收银|店员|导购|理货|仓管|搬运|装卸|普工|操作工|流水线|焊工|电工|木工|水电工|泥瓦|装修工|施工员|监理|造价|土建|暖通|消防员|房产中介|置业顾问|房产销售|经纪人|保险销售|贷款|催收|电销|网销|地推|招商|加盟|商务拓展|销售代表|销售专员|客服|话务|主播|带货|助播|模特|礼仪|演艺|按摩|足疗|推拿|理疗|养生|健身教练|瑜伽|舞蹈|助教|教务|招生|课程顾问|原画|主美|美术|平面设计|美工|插画|3d建模|动画师|视频剪辑|摄影|摄像|后期|文案|新媒体运营|行政|前台|文员|助理|秘书|财务|会计|出纳|审计|税务|人事|招聘专员|法务|律师|酒店前台|酒店服务|餐饮服务|护士|医生|药师|宠物美容|养殖/i;
+
+  var FUZZY_SYNONYMS = [
+    { test: /前端|web|h5|vue|react|angular|小程序|uniapp/i, add: ['前端', 'web', 'h5', 'vue', 'react', 'angular', 'typescript', 'javascript', '小程序', 'uniapp', '跨端', 'node', '全栈'] },
+    { test: /后端|服务端|java|golang|python|php|rust/i, add: ['后端', '服务端', 'java', 'golang', 'python', 'php', 'rust', 'node', '微服务', '全栈'] },
+    { test: /全栈/i, add: ['全栈', '前端', '后端', 'node', 'vue', 'react'] },
+    { test: /测试|qa|测开/i, add: ['测试', 'qa', '测开', '自动化'] },
+    { test: /运维|devops|sre/i, add: ['运维', 'devops', 'sre', '云原生'] },
+    { test: /算法|大模型|ai|llm|机器学习/i, add: ['算法', 'ai', '大模型', 'llm', 'agent', '人工智能', 'nlp', 'cv'] },
+    { test: /产品/i, add: ['产品', 'pm'] },
+    { test: /设计|ui|ux/i, add: ['ui', 'ux', '交互', '视觉', '设计'] }
+  ];
+
+  function expandFuzzyKeywords(raw) {
+    var base = String(raw || '').split(/[,，\s、\/]+/).map(function(s) { return s.trim().toLowerCase(); }).filter(Boolean);
+    var set = new Set();
+    base.forEach(function(item) {
+      set.add(item);
+      var core = item.replace(/(开发工程师|研发工程师|工程师|开发|研发|专家|架构师|经理|主管|专员|实习生)$/g, '').trim();
+      if (core.length >= 2) set.add(core);
+      FUZZY_SYNONYMS.forEach(function(group) {
+        if (group.test.test(item) || (core && group.test.test(core))) {
+          group.add.forEach(function(w) { set.add(w); });
+        }
+      });
+    });
+    return Array.from(set);
+  }
 
   var runtimeCfg = {
     customBlacklist: [],
@@ -88,6 +127,8 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
     var sels = [
       '.ant-pagination-next:not(.ant-pagination-disabled) button',
       '.ant-pagination-next:not(.ant-pagination-disabled)',
+      '.soupager__btn:not(.soupager__btn--disable)',
+      'button.btn-next:not([disabled])',
       '.btn-next:not([disabled])',
       '.pager .next:not(.disabled)',
       'a.next:not(.disabled)',
@@ -157,7 +198,10 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
       '.bh-mp-out{max-height:170px;overflow-y:auto;padding:8px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;font-size:12px;line-height:1.5;white-space:pre-wrap;display:none;}',
       '.bh-mp-out.show{display:block;}',
       '.bh-mp-filtered{display:none!important;}',
-      '.bh-mp-dup-badge{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;background:#fef3c7;color:#b45309;font-size:11px;font-weight:600;}'
+      '.bh-mp-dup-badge{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;background:#fef3c7;color:#b45309;font-size:11px;font-weight:600;}',
+      '.bh-mp-ai-badge{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:11px;font-weight:600;}',
+      '.bh-mp-ai-badge.ok{background:#dcfce7;color:#15803d;}',
+      '.bh-mp-ai-badge.skip{background:#f1f5f9;color:#64748b;}'
     ].join('');
     (document.head || document.documentElement).appendChild(style);
 
@@ -172,12 +216,13 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
     var panel = document.createElement('div');
     panel.id = 'bh-mp-panel';
     panel.innerHTML =
-      '<div class="bh-mp-hdr"><span>⚡ BossHelper · ' + platform.name + '</span><button type="button" class="bh-mp-close" title="折叠">✕</button></div>' +
+      '<div class="bh-mp-hdr"><span>⚡ BossHelper · ' + platform.name + ' AI 投递</span><button type="button" class="bh-mp-close" title="折叠">✕</button></div>' +
       '<div class="bh-mp-body">' +
-        '<div class="bh-mp-row"><label style="display:flex;align-items:center;gap:4px;cursor:pointer;font-size:12px;"><input id="bh-mp-outsource" type="checkbox"> 屏蔽外包/Free岗</label><label style="display:flex;align-items:center;gap:4px;cursor:pointer;font-size:12px;"><input id="bh-mp-autonext" type="checkbox" checked> 自动翻页</label><span id="bh-mp-stat" class="bh-mp-stat" style="margin-left:auto;"></span></div>' +
-        '<div class="bh-mp-row"><input id="bh-mp-kw" class="bh-mp-input" type="text" placeholder="标题必含词(逗号分隔,如 前端,Vue)"></div>' +
+        '<div class="bh-mp-row"><label style="display:flex;align-items:center;gap:4px;cursor:pointer;font-size:12px;"><input id="bh-mp-outsource" type="checkbox"> 屏蔽外包/Free</label><label style="display:flex;align-items:center;gap:4px;cursor:pointer;font-size:12px;"><input id="bh-mp-autonext" type="checkbox" checked> 自动翻页</label><span id="bh-mp-stat" class="bh-mp-stat" style="margin-left:auto;"></span></div>' +
+        '<div class="bh-mp-row"><label style="display:flex;align-items:center;gap:4px;cursor:pointer;font-size:12px;"><input id="bh-mp-ai-en" type="checkbox"> 🤖 AI筛选打分</label><span style="font-size:12px;color:#64748b;">最低分</span><input id="bh-mp-ai-min" class="bh-mp-input" type="number" min="1" max="100" value="65" style="flex:0 0 54px;min-width:54px;padding:3px 6px;"></div>' +
+        '<div class="bh-mp-row"><input id="bh-mp-kw" class="bh-mp-input" type="text" placeholder="目标岗位词(模糊匹配,如 前端开发)"></div>' +
         '<div class="bh-mp-row">' +
-          '<button id="bh-mp-batch" type="button" class="bh-mp-btn primary">一键批量投递</button>' +
+          '<button id="bh-mp-batch" type="button" class="bh-mp-btn primary">▶ 开始 AI 自动投递</button>' +
           '<span id="bh-mp-batch-status" class="bh-mp-stat"></span>' +
         '</div>' +
         '<div class="bh-mp-row">' +
@@ -195,6 +240,8 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
     var closeBtn = panel.querySelector('.bh-mp-close');
     var chkOut = panel.querySelector('#bh-mp-outsource');
     var chkNext = panel.querySelector('#bh-mp-autonext');
+    var chkAi = panel.querySelector('#bh-mp-ai-en');
+    var aiMinInput = panel.querySelector('#bh-mp-ai-min');
     var kwInput = panel.querySelector('#bh-mp-kw');
     var statEl = panel.querySelector('#bh-mp-stat');
     var batchBtn = panel.querySelector('#bh-mp-batch');
@@ -206,11 +253,19 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
 
     chkOut.checked = localStorage.getItem('__BH_FILTER_OUTSOURCE__') !== '0';
     chkNext.checked = localStorage.getItem('__BH_MP_AUTONEXT__') !== '0';
+    chkAi.checked = localStorage.getItem('__BH_MP_AI_ENABLE__') !== '0';
+    aiMinInput.value = localStorage.getItem('__BH_MP_AI_MIN__') || '65';
     autoNextPage = chkNext.checked;
     kwInput.value = localStorage.getItem('__BH_INCLUDE_KW__') || '';
     chkNext.onchange = function() {
       autoNextPage = chkNext.checked;
       localStorage.setItem('__BH_MP_AUTONEXT__', chkNext.checked ? '1' : '0');
+    };
+    chkAi.onchange = function() {
+      localStorage.setItem('__BH_MP_AI_ENABLE__', chkAi.checked ? '1' : '0');
+    };
+    aiMinInput.onchange = function() {
+      localStorage.setItem('__BH_MP_AI_MIN__', String(parseInt(aiMinInput.value, 10) || 65));
     };
 
     fab.onclick = function() {
@@ -235,10 +290,7 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
 
     function applyDomFilter() {
       var cards = document.querySelectorAll(platform.cardSelectors);
-      var kws = (kwInput.value || '')
-        .split(/[,，\s]+/)
-        .map(function(x) { return x.trim().toLowerCase(); })
-        .filter(Boolean);
+      var fuzzyKws = expandFuzzyKeywords(kwInput.value || '');
       var customBl = runtimeCfg.customBlacklist || [];
       var total = cards.length;
       var hidden = 0;
@@ -247,13 +299,15 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
         var fullText = card.textContent || '';
         var lowerFull = fullText.toLowerCase();
         var titleNode = card.querySelector(platform.titleSelectors);
-        var titleText = ((titleNode && titleNode.textContent) || fullText.slice(0, 120)).toLowerCase();
+        var cleanTitle = ((titleNode && titleNode.textContent) || fullText.slice(0, 80)).trim();
+        var matchHaystack = (cleanTitle + ' ' + fullText.slice(0, 180)).toLowerCase();
         var hide = false;
         if (chkOut.checked && OUTSOURCE_RE.test(fullText)) hide = true;
+        if (!hide && NON_TECH_TITLE_RE.test(cleanTitle) && !SOFT_WHITELIST_RE.test(cleanTitle)) hide = true;
         if (!hide && customBl.length > 0 && customBl.some(function(b) { return b && lowerFull.indexOf(b.toLowerCase()) !== -1; })) {
           hide = true;
         }
-        if (!hide && kws.length > 0 && !kws.some(function(k) { return titleText.indexOf(k) !== -1; })) {
+        if (!hide && fuzzyKws.length > 0 && !fuzzyKws.some(function(k) { return matchHaystack.indexOf(k) !== -1; })) {
           hide = true;
         }
         if (hide) {
@@ -287,18 +341,111 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
       applyDomFilter();
     };
 
-    // Real-DOM batch apply runner with auto-pagination, daily cap, captcha auto-pause & cross-platform recording
+    // Real-DOM AI auto-delivery runner (Liepin, Zhaopin, IGuopin, Yingjiesheng, 51Job)
     var running = false;
     var stopFlag = false;
+    var processedCards = new WeakSet();
+
+    function sleepInterruptible(ms) {
+      return new Promise(function(resolve) {
+        var elapsed = 0;
+        var step = 120;
+        var timer = setInterval(function() {
+          elapsed += step;
+          if (stopFlag || elapsed >= ms) {
+            clearInterval(timer);
+            resolve();
+          }
+        }, step);
+      });
+    }
+
+    function callAiPromise(mode, pageTitle, jdText) {
+      return new Promise(function(resolve) {
+        var reqId = 'mpai-' + (++aiSeq) + '-' + Date.now();
+        var timer = setTimeout(function() {
+          aiCallbacks.delete(reqId);
+          resolve({ ok: false, text: 'AI 请求超时' });
+        }, 45000);
+        aiCallbacks.set(reqId, function(ok, text) {
+          clearTimeout(timer);
+          resolve({ ok: ok, text: text });
+        });
+        postIpc({
+          kind: 'ai:quick-assist',
+          requestId: reqId,
+          mode: mode,
+          platform: platform.name,
+          pageTitle: pageTitle,
+          jdText: jdText
+        });
+      });
+    }
+
+    function markCardAi(card, ok, label) {
+      if (!card) return;
+      var titleNode = card.querySelector(platform.titleSelectors);
+      if (!titleNode) return;
+      var old = titleNode.querySelector('.bh-mp-ai-badge');
+      if (old) old.remove();
+      var span = document.createElement('span');
+      span.className = 'bh-mp-ai-badge ' + (ok ? 'ok' : 'skip');
+      span.textContent = label;
+      titleNode.appendChild(span);
+    }
+
+    function findApplyBtnInCard(card) {
+      var scope = card || document;
+      var btns = scope.querySelectorAll('button,a,[role="button"],span[class*="btn"],div[class*="btn"]');
+      for (var i = 0; i < btns.length; i++) {
+        var b = btns[i];
+        if (root.contains(b)) continue;
+        if (b.offsetParent === null) continue;
+        var txt = (b.textContent || '').replace(/\s+/g, '').trim();
+        if (!txt || txt.length > 10 || platform.doneBtnRe.test(txt)) continue;
+        if (platform.applyBtnRe.test(txt)) return b;
+      }
+      return null;
+    }
+
+    async function handlePostApplyModal() {
+      await sleepInterruptible(750);
+      if (stopFlag) return;
+      var modals = document.querySelectorAll('.ant-modal,.el-dialog,[role="dialog"],[class*="modal"],[class*="dialog"],[class*="popup"]');
+      for (var i = 0; i < modals.length; i++) {
+        var m = modals[i];
+        if (root.contains(m) || m.offsetParent === null) continue;
+        var btns = m.querySelectorAll('button,a,[role="button"]');
+        for (var j = 0; j < btns.length; j++) {
+          var b = btns[j];
+          var txt = (b.textContent || '').replace(/\s+/g, '').trim();
+          if (platform.confirmModalRe && platform.confirmModalRe.test(txt)) {
+            b.click();
+            await sleepInterruptible(500);
+            return;
+          }
+        }
+      }
+    }
+
+    document.addEventListener('keydown', function(e) {
+      if (e.key === 'Escape' && running) {
+        stopFlag = true;
+        batchBtn.textContent = '⏹ 正在停止...';
+        batchStatus.textContent = '已按 Esc 紧急停止';
+      }
+    });
+
     batchBtn.onclick = async function() {
       if (running) {
         stopFlag = true;
-        batchBtn.textContent = '正在停止...';
+        batchBtn.textContent = '⏹ 正在停止...';
+        batchStatus.textContent = '正在停止...';
         return;
       }
-      var mustKws = kwInput.value.split(/[,，\s、\/]+/).map(function(s) { return s.trim(); }).filter(Boolean);
+      var mustKws = expandFuzzyKeywords(kwInput.value || '');
       if (mustKws.length === 0) {
-        batchStatus.textContent = '请先填标题必含词再投递！';
+        batchStatus.textContent = '请先填目标岗位词再投递！';
         kwInput.style.borderColor = '#ef4444';
         kwInput.focus();
         setTimeout(function() { kwInput.style.borderColor = ''; }, 3000);
@@ -307,9 +454,11 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
       running = true;
       stopFlag = false;
       batchBtn.className = 'bh-mp-btn danger';
-      batchBtn.textContent = '停止批量投递';
+      batchBtn.textContent = '⏹ 停止投递 (Esc)';
       var totalClicked = 0;
+      var totalSkipped = 0;
       var pageTurns = 0;
+      var aiMinScore = parseInt(aiMinInput.value, 10) || 65;
 
       while (!stopFlag) {
         if (detectCaptchaVisible()) {
@@ -323,37 +472,31 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
         }
 
         applyDomFilter();
-        var candidates = [];
-        var btns = document.querySelectorAll('button,a,[role="button"]');
-        for (var i = 0; i < btns.length; i++) {
-          var b = btns[i];
-          if (root.contains(b)) continue;
-          var card = b.closest(platform.cardSelectors);
-          if (card && (card.classList.contains('bh-mp-filtered') || card.dataset.bhCrossDup === '1')) continue;
-          if (b.offsetParent === null) continue;
-          var txt = (b.textContent || '').replace(/\s+/g, '').trim();
-          if (!txt || platform.doneBtnRe.test(txt)) continue;
-          if (platform.applyBtnRe.test(txt)) candidates.push({ btn: b, card: card });
-        }
+        var cards = Array.from(document.querySelectorAll(platform.cardSelectors)).filter(function(c) {
+          return !processedCards.has(c)
+            && !c.classList.contains('bh-mp-filtered')
+            && c.dataset.bhCrossDup !== '1'
+            && c.offsetParent !== null;
+        });
 
-        if (!candidates.length) {
+        if (!cards.length) {
           if (!autoNextPage || pageTurns >= 10) {
-            batchStatus.textContent = totalClicked > 0 ? ('完成（共投 ' + totalClicked + '）') : '未找到可投递按钮';
+            batchStatus.textContent = totalClicked > 0 ? ('完成（已投 ' + totalClicked + ' · 跳过 ' + totalSkipped + '）') : '本页无可投递岗位';
             break;
           }
           var nextBtn = findNextPageButton();
           if (!nextBtn) {
-            batchStatus.textContent = '已到最后一页（共投 ' + totalClicked + '）';
+            batchStatus.textContent = '已到最后一页（已投 ' + totalClicked + '）';
             break;
           }
           pageTurns++;
           batchStatus.textContent = '自动翻第 ' + (pageTurns + 1) + ' 页...';
           nextBtn.click();
-          await new Promise(function(r) { setTimeout(r, 3200); });
+          await sleepInterruptible(3200);
           continue;
         }
 
-        for (var j = 0; j < candidates.length; j++) {
+        for (var j = 0; j < cards.length; j++) {
           if (stopFlag) break;
           if (detectCaptchaVisible()) {
             postIpc({ kind: 'boss:verification-required', message: platform.name + ' 触发安全验证，已自动暂停批量投递' });
@@ -366,22 +509,67 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
             batchStatus.textContent = '已达今日上限 (' + runtimeCfg.dailyLimit + ')';
             break;
           }
-          var item = candidates[j];
+
+          var card = cards[j];
+          processedCards.add(card);
+          var titleNode = card.querySelector(platform.titleSelectors);
+          var jobTitle = ((titleNode && titleNode.textContent) || '').replace(/✓\s*已投过/g, '').trim().slice(0, 60);
+          var compNode = card.querySelector(platform.companySelectors || '[class*="company"],[class*="brand"],[class*="corp"],a[href*="company"]');
+          var compName = ((compNode && compNode.textContent) || '').trim().slice(0, 48);
+          var cardText = (card.innerText || card.textContent || '').replace(/\s+/g, ' ').trim();
+
+          // 1. 触发卡片 hover，确保猎聘/智联隐藏的“聊一聊/申请职位”按钮显形
           try {
-            item.btn.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            await new Promise(function(r) { setTimeout(r, 400); });
-            item.btn.click();
-            totalClicked++;
-            var titleNode = item.card && item.card.querySelector(platform.titleSelectors);
-            var jobTitle = (titleNode && titleNode.textContent || '').replace(/✓\s*已投过/g, '').trim().slice(0, 48);
-            var compNode = item.card && item.card.querySelector('[class*="company"],[class*="brand"],[class*="corp"],a[href*="company"]');
-            var compName = (compNode && compNode.textContent || '').trim().slice(0, 48);
-            postIpc({ kind: 'delivery:record', platform: platform.name, company: compName, jobTitle: jobTitle });
-            batchStatus.textContent = '已投 ' + totalClicked + '（今日 ' + (runtimeCfg.todayCount + totalClicked) + '/' + runtimeCfg.dailyLimit + '）';
+            card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            card.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+            card.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
           } catch (_) {}
-          if (j + 1 < candidates.length && !stopFlag) {
+          await sleepInterruptible(350);
+          if (stopFlag) break;
+
+          var applyBtn = findApplyBtnInCard(card);
+          if (!applyBtn) {
+            totalSkipped++;
+            markCardAi(card, false, '无投递按钮');
+            continue;
+          }
+
+          // 2. AI 实时匹配度打分筛选（复用 Rust 已配置的 DeepSeek/豆包/Ollama）
+          if (chkAi.checked) {
+            batchStatus.textContent = 'AI 评估：' + (jobTitle || '当前岗位').slice(0, 14) + '...';
+            var aiRes = await callAiPromise('score', jobTitle + ' - ' + compName, cardText.slice(0, 1200));
+            if (stopFlag) break;
+            if (!aiRes.ok) {
+              outBox.classList.add('show');
+              outBox.textContent = '⚠️ AI 调用失败：' + aiRes.text + '\n（可先在 BOSS 面板配置 AI Key，或取消勾选「AI筛选打分」直接按模糊词投递）';
+              stopFlag = true;
+              batchStatus.textContent = 'AI 未配置已暂停';
+              break;
+            }
+            var scoreMatch = String(aiRes.text || '').match(/(\d{1,3})\s*分/);
+            var score = scoreMatch ? parseInt(scoreMatch[1], 10) : 75;
+            if (score < aiMinScore) {
+              totalSkipped++;
+              markCardAi(card, false, 'AI ' + score + '分跳过');
+              batchStatus.textContent = '已投 ' + totalClicked + ' · 跳过 ' + totalSkipped;
+              continue;
+            }
+            markCardAi(card, true, 'AI ' + score + '分✓');
+          }
+
+          // 3. 点击投递并自动处理猎聘/智联的简历确认弹窗
+          try {
+            applyBtn.click();
+            await handlePostApplyModal();
+            totalClicked++;
+            if (!chkAi.checked) markCardAi(card, true, '✓ 已投递');
+            postIpc({ kind: 'delivery:record', platform: platform.name, company: compName, jobTitle: jobTitle });
+            batchStatus.textContent = '已投 ' + totalClicked + ' · 跳过 ' + totalSkipped + '（今日 ' + (runtimeCfg.todayCount + totalClicked) + '/' + runtimeCfg.dailyLimit + '）';
+          } catch (_) {}
+
+          if (j + 1 < cards.length && !stopFlag) {
             var delay = 3000 + Math.floor(Math.random() * 3000);
-            await new Promise(function(r) { setTimeout(r, delay); });
+            await sleepInterruptible(delay);
           }
         }
 
@@ -391,14 +579,14 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
         pageTurns++;
         batchStatus.textContent = '本页完成，自动翻第 ' + (pageTurns + 1) + ' 页...';
         nextBtnAfter.click();
-        await new Promise(function(r) { setTimeout(r, 3500); });
+        await sleepInterruptible(3500);
       }
 
       running = false;
       batchBtn.className = 'bh-mp-btn primary';
-      batchBtn.textContent = '一键批量投递';
+      batchBtn.textContent = '▶ 开始 AI 自动投递';
       if (!batchStatus.textContent) {
-        batchStatus.textContent = '完成（共投 ' + totalClicked + '）';
+        batchStatus.textContent = '完成（已投 ' + totalClicked + ' · 跳过 ' + totalSkipped + '）';
       }
     };
 
