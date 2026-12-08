@@ -18,9 +18,8 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
   var OUTSOURCE_RE = /软通动力|中软国际|法本|博彦|文思海辉|东软|润和软件|诚迈科技|德科|科锐|锐仕方达|中科创达|微创软件|纬创软件|汉得信息|神州信息|神州数码|宇信科技|高伟达|中科软|佰钧成|亿达|柯莱特|华路时代|易思博|科蓝|长亮科技|信雅达|南天信息|FESCO|外企德科|万宝盛华|任仕达|中智|人力派遣|劳务派遣|外包|驻场|派驻|外派|华为OD|某大型|某知名|某互联网|free岗|freelance|兼职|短期|外聘|\d+\s*个月/i;
   var FRONTEND_EXPECT_RE = /前端|web|h5|vue|react|angular|javascript|typescript|小程序|uniapp/i;
   var TECH_EXPECT_RE = /前端|后端|开发|工程师|架构|全栈|软件|研发|程序员|java|python|golang|\bgo\b|rust|c\+\+|c#|php|android|ios|flutter|算法|大模型|ai|测试|qa|运维|devops|dba|数据|安全|vue|react|web|node/i;
-  var SOFT_WHITELIST_RE = /前端|后端|全栈|开发|研发|架构|程序员|软件|web|h5|vue|react|angular|node|typescript|javascript|小程序|uniapp|flutter|java|python|golang|\bgo\b|rust|c\+\+|c#|php|android|ios|算法|大模型|测试|qa|运维|devops|dba|数据开发|数据分析|网络安全|信息安全/i;
-  var FRONTEND_WHITELIST_RE = /前端|web|h5|vue|react|angular|node|typescript|javascript|小程序|uniapp|flutter|跨端|全栈|ui开发/i;
-  var NON_TECH_TITLE_RE = /汽车|汽修|美容|美发|美甲|纹绣|洗车|贴膜|打蜡|钣金|喷漆|机修|修理|维修工|司机|货车|代驾|外卖|快递|骑手|保安|保洁|阿姨|月嫂|育儿嫂|护工|厨师|切配|洗碗|服务员|迎宾|收银|店员|导购|理货|仓管|搬运|装卸|普工|操作工|流水线|焊工|电工|木工|水电|泥瓦|装修|施工|监理|造价|土建|暖通|消防|机械|模具|数控|cnc|plc|地产|房产|中介|置业|经纪人|保险|贷款|催收|电销|网销|地推|招商|加盟|商务拓展|销售|客服|话务|主播|带货|助播|模特|礼仪|演艺|按摩|足疗|推拿|理疗|养生|教练|健身|瑜伽|舞蹈|老师|教师|助教|教务|招生|课程顾问|原画|主美|美术|平面设计|美工|插画|3d建模|动画师|视频剪辑|摄影|摄像|后期|文案|编辑|新媒体|行政|前台|文员|助理|秘书|财务|会计|出纳|审计|税务|人事|招聘专员|法务|律师|酒店|餐饮|民宿|旅游|医疗|护士|医生|药师|宠物|养殖|农业/i;
+  var SOFT_WHITELIST_RE = /前端|后端|全栈|开发|研发|架构|程序员|软件|web|h5|vue|react|angular|node|typescript|javascript|小程序|uniapp|flutter|java|python|golang|\bgo\b|rust|c\+\+|c#|php|android|ios|算法|大模型|ai|测试|qa|运维|devops|dba|数据|安全|技术|工程师/i;
+  var NON_TECH_TITLE_RE = /汽车美容|汽车维修|汽车销售|汽修|美容师|美发|美甲|纹绣|洗车|贴膜|打蜡|钣金|喷漆|机修|修理工|维修工|司机|货车|代驾|外卖|快递|骑手|保安|保洁|阿姨|月嫂|育儿嫂|护工|厨师|切配|洗碗|服务员|迎宾|收银|店员|导购|理货|仓管|搬运|装卸|普工|操作工|流水线|焊工|电工|木工|水电工|泥瓦|装修工|施工员|监理|造价|土建|暖通|消防员|房产中介|置业顾问|房产销售|经纪人|保险销售|贷款|催收|电销|网销|地推|招商|加盟|商务拓展|销售代表|销售专员|客服|话务|主播|带货|助播|模特|礼仪|演艺|按摩|足疗|推拿|理疗|养生|健身教练|瑜伽|舞蹈|助教|教务|招生|课程顾问|原画|主美|美术|平面设计|美工|插画|3d建模|动画师|视频剪辑|摄影|摄像|后期|文案|新媒体运营|行政|前台|文员|助理|秘书|财务|会计|出纳|审计|税务|人事|招聘专员|法务|律师|酒店前台|酒店服务|餐饮服务|护士|医生|药师|宠物美容|养殖/i;
 
   var CFG_KEY = '__BH_NATIVE_BOSS_CFG_V1__';
   var RESUME_KEY = '__BH_NATIVE_BASE_RESUME_V1__';
@@ -200,7 +199,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     var style = document.createElement('style');
     style.id = 'bh-native-style';
     style.textContent = [
-      '#bh-native-root{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","Microsoft YaHei",sans-serif;max-width:1184px;margin:10px auto 12px;padding:0 12px;position:relative;z-index:999;}',
+      '#bh-native-root{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","Microsoft YaHei",sans-serif;max-width:1184px;margin:10px auto 12px;padding:0 12px;position:sticky;top:8px;z-index:9999;}',
       '.bh-bar{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:10px 14px;border-radius:12px;background:rgba(255,255,255,0.92);backdrop-filter:blur(16px);border:0.5px solid rgba(0,0,0,0.09);box-shadow:0 4px 16px rgba(15,23,42,0.06);}',
       '.bh-brand{font-weight:700;font-size:14px;color:#0f172a;display:inline-flex;align-items:center;gap:6px;margin-right:4px;}',
       '.bh-dot{width:8px;height:8px;border-radius:50%;background:#00bebd;display:inline-block;}',
@@ -464,6 +463,34 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       titleEl.appendChild(tag);
     }
 
+    var FUZZY_SYNONYMS = [
+      { test: /前端|web|h5|vue|react|angular|小程序|uniapp/i, add: ['前端', 'web', 'h5', 'vue', 'react', 'angular', 'typescript', 'javascript', '小程序', 'uniapp', '跨端', 'node', '全栈'] },
+      { test: /后端|服务端|java|golang|python|php|rust/i, add: ['后端', '服务端', 'java', 'golang', 'python', 'php', 'rust', 'node', '微服务', '全栈'] },
+      { test: /全栈/i, add: ['全栈', '前端', '后端', 'node', 'vue', 'react'] },
+      { test: /测试|qa|测开/i, add: ['测试', 'qa', '测开', '自动化'] },
+      { test: /运维|devops|sre/i, add: ['运维', 'devops', 'sre', '云原生'] },
+      { test: /算法|大模型|ai|llm|机器学习/i, add: ['算法', 'ai', '大模型', 'llm', 'agent', '人工智能', 'nlp', 'cv'] },
+      { test: /产品/i, add: ['产品', 'pm'] },
+      { test: /设计|ui|ux/i, add: ['ui', 'ux', '交互', '视觉', '设计'] }
+    ];
+
+    function expandFuzzyKeywords(raw) {
+      var base = String(raw || '').split(/[,，\s、\/]+/).map(function(s) { return s.trim().toLowerCase(); }).filter(Boolean);
+      var set = new Set();
+      base.forEach(function(item) {
+        set.add(item);
+        // 剥离常见岗位后缀，如 "前端开发" -> "前端"、"Java开发工程师" -> "java"
+        var core = item.replace(/(开发工程师|研发工程师|工程师|开发|研发|专家|架构师|经理|主管|专员|实习生)$/g, '').trim();
+        if (core.length >= 2) set.add(core);
+        FUZZY_SYNONYMS.forEach(function(group) {
+          if (group.test.test(item) || (core && group.test.test(core))) {
+            group.add.forEach(function(w) { set.add(w); });
+          }
+        });
+      });
+      return Array.from(set);
+    }
+
     function checkPreFilter(title, company, salary, fullText) {
       var cleanTitle = String(title || '').trim();
       var lowerTitle = cleanTitle.toLowerCase();
@@ -489,34 +516,30 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         }
       }
 
-      // Layer 1: 强制白名单校验（用户填写的标题必含词优先）
-      var incList = (cfg.includeKw || '').split(/[,，\s、\/]+/).map(function(s) { return s.trim().toLowerCase(); }).filter(Boolean);
-      if (incList.length > 0) {
-        if (!incList.some(function(k) { return lowerTitle.indexOf(k) !== -1; })) {
-          return '不含目标词';
+      // Layer 1: 智能模糊匹配（输入"前端开发"自动兼容 前端/Web/Vue/React/H5/小程序/前端工程师 等）
+      var rawInc = (cfg.includeKw || '').trim();
+      if (rawInc.length > 0) {
+        if (cfg.filterCrossDomain && NON_TECH_TITLE_RE.test(cleanTitle) && !SOFT_WHITELIST_RE.test(cleanTitle)) {
+          return '跨行业无关';
+        }
+        var fuzzyKws = expandFuzzyKeywords(rawInc);
+        // 标题或卡片前段标签模糊命中任一词即通过
+        var matchHaystack = (cleanTitle + ' ' + String(fullText || '').slice(0, 160)).toLowerCase();
+        if (!fuzzyKws.some(function(k) { return matchHaystack.indexOf(k) !== -1; })) {
+          return '非目标方向';
         }
       } else if (cfg.filterCrossDomain) {
-        // 未手动填必含词时，强制根据当前求职期望执行正向白名单 + 跨行业黑名单双拦截
         var ex = detectCurrentExpectText();
-        if (FRONTEND_EXPECT_RE.test(ex)) {
-          if (NON_TECH_TITLE_RE.test(cleanTitle) || !FRONTEND_WHITELIST_RE.test(cleanTitle)) {
-            return '非前端岗';
-          }
-        } else if (!ex || TECH_EXPECT_RE.test(ex)) {
+        if (!ex || TECH_EXPECT_RE.test(ex)) {
           if (NON_TECH_TITLE_RE.test(cleanTitle) || !SOFT_WHITELIST_RE.test(cleanTitle)) {
             return '跨行业无关';
           }
         } else {
-          var tokens = extractExpectTokens(ex);
+          var tokens = expandFuzzyKeywords(ex);
           if (tokens.length > 0 && !tokens.some(function(t) { return lowerTitle.indexOf(t) !== -1; })) {
             return '与期望不符';
           }
         }
-      }
-
-      // Layer 2: 即便命中泛词（如"工程师"），只要含明确非软件行业词且无明确软件词仍拦截（防汽车美容工程师等）
-      if (cfg.filterCrossDomain && NON_TECH_TITLE_RE.test(cleanTitle) && !SOFT_WHITELIST_RE.test(cleanTitle)) {
-        return '跨行业无关';
       }
 
       var excList = (cfg.excludeKw || '').split(/[,，\s]+/).map(function(s) { return s.trim().toLowerCase(); }).filter(Boolean);
@@ -534,10 +557,36 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       return null;
     }
 
+    function sleepInterruptible(ms) {
+      return new Promise(function(resolve) {
+        var elapsed = 0;
+        var step = 120;
+        var timer = setInterval(function() {
+          elapsed += step;
+          if (stopFlag || elapsed >= ms) {
+            clearInterval(timer);
+            resolve();
+          }
+        }, step);
+      });
+    }
+
+    function requestStop(reason) {
+      if (!running) return;
+      stopFlag = true;
+      runBtn.textContent = '⏹ 正在停止...';
+      setLog(reason || '⏹ 已手动停止自动投递');
+    }
+
+    document.addEventListener('keydown', function(e) {
+      if (e.key === 'Escape' && running) {
+        requestStop('⏹ 已按 Esc 紧急停止投递');
+      }
+    });
+
     runBtn.onclick = async function() {
       if (running) {
-        stopFlag = true;
-        runBtn.textContent = '正在暂停...';
+        requestStop('⏹ 已手动停止自动投递');
         return;
       }
       syncCfgFromUi();
@@ -556,7 +605,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       running = true;
       stopFlag = false;
       runBtn.className = 'bh-btn danger';
-      runBtn.textContent = '⏸ 暂停自动投递';
+      runBtn.textContent = '⏹ 停止投递 (Esc)';
       setLog(incCheck.length > 0 ? ('已锁定目标词：' + incCheck.join('/')) : ('已按期望保护启动：' + detectedExpect));
 
       var noNewRounds = 0;
@@ -582,7 +631,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           noNewRounds++;
           setLog('正在滚动加载更多职位...');
           window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
-          await new Promise(function(r) { setTimeout(r, 2200); });
+          await sleepInterruptible(2200);
           continue;
         }
 
@@ -605,7 +654,8 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         nextCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
         nextCard.click();
         setLog('查看详情：' + titleText);
-        await new Promise(function(r) { setTimeout(r, 1100); });
+        await sleepInterruptible(1100);
+        if (stopFlag) break;
 
         if (detectCaptchaVisible()) {
           postIpc({ kind: 'boss:verification-required', message: 'BOSS 直聘触发安全验证，请手动完成后继续' });
@@ -700,14 +750,15 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         });
 
         // Close optional post-greet modal if it appears
-        await new Promise(function(r) { setTimeout(r, 900); });
+        await sleepInterruptible(900);
+        if (stopFlag) break;
         var stayBtn = document.querySelector('.greet-boss-dialog .cancel-btn,.dialog-wrap .btn-outline');
         if (stayBtn && /留在此页|取消|继续浏览/.test(stayBtn.textContent || '')) {
           stayBtn.click();
         }
 
         var waitMs = (cfg.delayMinSec + Math.random() * Math.max(1, cfg.delayMaxSec - cfg.delayMinSec)) * 1000;
-        await new Promise(function(r) { setTimeout(r, waitMs); });
+        await sleepInterruptible(waitMs);
       }
 
       running = false;
