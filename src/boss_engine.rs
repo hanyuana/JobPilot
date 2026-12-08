@@ -1,0 +1,645 @@
+/// Lightweight native Boss直聘 automation engine (~18 KB, zero Vue/Nuxt/PDF.js bloat),
+/// replacing the legacy 4.65 MB bundled `boss.js`.
+///
+/// Features Apple HIG / Liquid Glass toolbar + drawer UI, smart filtering (outsource/Free,
+/// cross-domain guard, custom blacklist, cross-platform company dedup, salary/activity/keywords),
+/// Amap commute filtering (via Rust `amap:commute`), AI job scoring & greeting, and one-click
+/// AI tailored A4 PDF resume export (via Rust `ai:tailor-pdf`).
+pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
+  if (window !== window.top) return;
+  if (window.__BH_NATIVE_BOSS_ENGINE__) return;
+
+  var host = (location.hostname || '').toLowerCase();
+  if (host !== 'zhipin.com' && !host.endsWith('.zhipin.com')) return;
+  var pathLower = (location.pathname || '').toLowerCase();
+  if (pathLower.startsWith('/web/user') || pathLower.startsWith('/web/passport')) return;
+  window.__BH_NATIVE_BOSS_ENGINE__ = true;
+
+  var OUTSOURCE_RE = /软通动力|中软国际|法本|博彦|文思海辉|东软|润和软件|诚迈科技|德科|科锐|锐仕方达|中科创达|微创软件|纬创软件|汉得信息|神州信息|神州数码|宇信科技|高伟达|中科软|佰钧成|亿达|柯莱特|华路时代|易思博|科蓝|长亮科技|信雅达|南天信息|FESCO|外企德科|万宝盛华|任仕达|中智|人力派遣|劳务派遣|外包|驻场|派驻|外派|华为OD|某大型|某知名|某互联网|free岗|freelance|兼职|短期|外聘|\d+\s*个月/i;
+  var TECH_EXPECT_RE = /前端|后端|开发|工程师|架构|全栈|java|python|golang|\bgo\b|rust|c\+\+|android|ios|算法|测试|运维|数据|vue|react|web/i;
+  var NON_TECH_TITLE_RE = /原画|主美|美术|平面设计|插画|3d建模|动画师|视频剪辑|商务拓展|销售|电销|客服|行政|财务|会计|出纳|人事|招聘专员|法务|主播|酒店|餐饮|地产|置业顾问|保险|催收/i;
+
+  var CFG_KEY = '__BH_NATIVE_BOSS_CFG_V1__';
+  var RESUME_KEY = '__BH_NATIVE_BASE_RESUME_V1__';
+
+  var defaultCfg = {
+    filterOutsource: true,
+    filterCrossDomain: true,
+    filterHeadhunter: true,
+    filterInactive: true,
+    dedupCrossPlatform: true,
+    autoNextPage: true,
+    includeKw: '',
+    excludeKw: '',
+    excludeCompany: '',
+    minSalaryK: 0,
+    delayMinSec: 3,
+    delayMaxSec: 6,
+    amapEnable: false,
+    amapKey: '',
+    amapOrigin: '',
+    amapCity: '北京',
+    amapMode: 'transit',
+    amapMaxStraightKm: 25,
+    amapMaxMinutes: 60,
+    aiProvider: 'deepseek',
+    aiBaseUrl: 'https://api.deepseek.com',
+    aiApiKey: '',
+    aiModel: 'deepseek-chat',
+    aiFilterEnable: false,
+    aiMinScore: 70
+  };
+
+  function loadCfg() {
+    try {
+      var saved = JSON.parse(localStorage.getItem(CFG_KEY) || '{}');
+      return Object.assign({}, defaultCfg, saved);
+    } catch (_) {
+      return Object.assign({}, defaultCfg);
+    }
+  }
+
+  var cfg = loadCfg();
+  var runtimeCfg = {
+    customBlacklist: [],
+    appliedCompanies: [],
+    dailyLimit: 80,
+    todayCount: 0
+  };
+
+  var pendingCallbacks = new Map();
+  var reqSeq = 0;
+
+  function postIpc(msg) {
+    try {
+      if (window.ipc && typeof window.ipc.postMessage === 'function') {
+        window.ipc.postMessage(JSON.stringify(msg));
+      }
+    } catch (_) {}
+  }
+
+  function callHost(kind, payload, timeoutMs) {
+    return new Promise(function(resolve) {
+      var id = 'nb-' + (++reqSeq) + '-' + Date.now();
+      var timer = setTimeout(function() {
+        pendingCallbacks.delete(id);
+        resolve({ ok: false, error: '请求超时' });
+      }, timeoutMs || 65000);
+      pendingCallbacks.set(id, function(res) {
+        clearTimeout(timer);
+        resolve(res);
+      });
+      postIpc(Object.assign({ kind: kind, requestId: id }, payload));
+    });
+  }
+
+  window.__BH_NATIVE_CALLBACK__ = function(reqId, result) {
+    var cb = pendingCallbacks.get(reqId);
+    if (!cb) return;
+    pendingCallbacks.delete(reqId);
+    cb(result);
+  };
+
+  window.__BH_SYNC_RUNTIME_CONFIG__ = function(rc) {
+    if (!rc) return;
+    runtimeCfg.customBlacklist = Array.isArray(rc.customBlacklist) ? rc.customBlacklist : [];
+    runtimeCfg.appliedCompanies = Array.isArray(rc.appliedCompanies) ? rc.appliedCompanies : [];
+    if (rc.dailyLimit) runtimeCfg.dailyLimit = Number(rc.dailyLimit) || 80;
+    if (rc.todayCount != null) runtimeCfg.todayCount = Number(rc.todayCount) || 0;
+  };
+
+  function normCompany(s) {
+    return String(s || '')
+      .replace(/股份有限公司|有限责任公司|有限公司/g, '')
+      .replace(/[()（）\s]/g, '')
+      .toLowerCase();
+  }
+
+  function parseMinSalaryK(salaryText) {
+    var m = String(salaryText || '').match(/(\d+)\s*[-~]\s*(\d+)\s*[kK]/);
+    if (m) return parseInt(m[1], 10) || 0;
+    return 0;
+  }
+
+  function detectCurrentExpectText() {
+    var el = document.querySelector('.expect-item.active,.c-expect-select .active,.expect-select-filter .current-text');
+    return ((el && el.textContent) || '').trim();
+  }
+
+  function detectCaptchaVisible() {
+    var p = (location.pathname || '').toLowerCase();
+    if (p.indexOf('security') !== -1 || p.indexOf('verify') !== -1) return true;
+    var sels = '.geetest_panel,.geetest_popup_box,.nc_wrapper,iframe[src*="captcha"],iframe[src*="geetest"],.dialog-wrap .verify-slider';
+    var nodes = document.querySelectorAll(sels);
+    for (var i = 0; i < nodes.length; i++) {
+      var r = nodes[i].getBoundingClientRect();
+      if (r.width > 120 && r.height > 60 && nodes[i].offsetParent !== null) return true;
+    }
+    return false;
+  }
+
+  function getActiveDetailInfo() {
+    var titleEl = document.querySelector('.job-detail-box .job-name,.job-detail-header .name,.job-detail-body .job-name,.detail-box .job-name');
+    var compEl = document.querySelector('.job-detail-box .boss-info-attr,.job-detail-header .company-name,.job-detail-box .company-name,.company-info .name');
+    var descEl = document.querySelector('.job-detail-box .desc,.job-detail-body .desc,.job-sec-text,.job-detail-section .desc');
+    var addrEl = document.querySelector('.job-address-desc,.location-address,.job-detail-box .address');
+    var activeEl = document.querySelector('.boss-active-time,.boss-info-attr .active-time,.job-detail-box .active-time');
+    return {
+      title: ((titleEl && titleEl.textContent) || '').trim(),
+      company: ((compEl && compEl.textContent) || '').split(/[·•\s]+/)[0].trim(),
+      desc: ((descEl && descEl.textContent) || '').trim(),
+      address: ((addrEl && addrEl.textContent) || '').trim(),
+      activeTime: ((activeEl && activeEl.textContent) || '').trim()
+    };
+  }
+
+  function saveModelToHost() {
+    if (!cfg.aiBaseUrl || !cfg.aiApiKey || !cfg.aiModel) return;
+    postIpc({
+      kind: 'ai:save-model',
+      provider: cfg.aiProvider,
+      baseUrl: cfg.aiBaseUrl.trim(),
+      apiKey: cfg.aiApiKey.trim(),
+      model: cfg.aiModel.trim()
+    });
+  }
+
+  function mountBossBar() {
+    var container = document.querySelector('.job-search-wrapper,.job-recommend-main,.page-jobs-main,#wrap');
+    if (!container || document.getElementById('bh-native-root')) return;
+
+    var style = document.createElement('style');
+    style.id = 'bh-native-style';
+    style.textContent = [
+      '#bh-native-root{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","Microsoft YaHei",sans-serif;max-width:1184px;margin:10px auto 12px;padding:0 12px;position:relative;z-index:999;}',
+      '.bh-bar{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:10px 14px;border-radius:12px;background:rgba(255,255,255,0.92);backdrop-filter:blur(16px);border:0.5px solid rgba(0,0,0,0.09);box-shadow:0 4px 16px rgba(15,23,42,0.06);}',
+      '.bh-brand{font-weight:700;font-size:14px;color:#0f172a;display:inline-flex;align-items:center;gap:6px;margin-right:4px;}',
+      '.bh-dot{width:8px;height:8px;border-radius:50%;background:#00bebd;display:inline-block;}',
+      '.bh-btn{cursor:pointer;border:0.5px solid rgba(0,0,0,0.12);border-radius:8px;padding:6px 12px;font-size:12.5px;font-weight:500;background:#fff;color:#1d1d1f;transition:all 150ms ease;}',
+      '.bh-btn:hover{border-color:#00bebd;color:#008f8f;}',
+      '.bh-btn.primary{background:#00bebd;border-color:#00bebd;color:#fff;font-weight:600;}',
+      '.bh-btn.primary:hover{background:#00a6a6;color:#fff;}',
+      '.bh-btn.danger{background:#ef4444;border-color:#ef4444;color:#fff;font-weight:600;}',
+      '.bh-stat{font-size:12px;color:#515154;background:#f5f5f7;padding:4px 10px;border-radius:999px;}',
+      '.bh-log{margin-left:auto;font-size:12px;color:#6e6e73;max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '.bh-drawer{display:none;margin-top:8px;border-radius:12px;background:rgba(255,255,255,0.96);border:0.5px solid rgba(0,0,0,0.09);box-shadow:0 10px 28px rgba(15,23,42,0.1);overflow:hidden;}',
+      '.bh-drawer.open{display:block;}',
+      '.bh-tabs{display:flex;gap:4px;padding:8px 12px;background:#f5f5f7;border-bottom:1px solid rgba(0,0,0,0.06);}',
+      '.bh-tab{cursor:pointer;border:none;background:transparent;padding:5px 12px;border-radius:7px;font-size:12.5px;font-weight:500;color:#515154;}',
+      '.bh-tab.active{background:#fff;color:#1d1d1f;font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,0.08);}',
+      '.bh-pane{display:none;padding:14px 16px;font-size:12.5px;color:#1d1d1f;}',
+      '.bh-pane.active{display:block;}',
+      '.bh-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 14px;align-items:center;}',
+      '.bh-field{display:flex;flex-direction:column;gap:4px;}',
+      '.bh-field label{font-size:12px;color:#6e6e73;font-weight:500;}',
+      '.bh-inp,.bh-sel,.bh-txt{border:1px solid #d2d2d7;border-radius:7px;padding:6px 8px;font-size:12.5px;font-family:inherit;outline:none;background:#fff;color:#1d1d1f;}',
+      '.bh-inp:focus,.bh-txt:focus{border-color:#00bebd;}',
+      '.bh-txt{width:100%;min-height:110px;resize:vertical;}',
+      '.bh-chk-row{display:flex;flex-wrap:wrap;gap:14px;margin-bottom:12px;}',
+      '.bh-chk{display:inline-flex;align-items:center;gap:5px;cursor:pointer;user-select:none;font-size:12.5px;}',
+      '.bh-card-tag{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:11px;font-weight:600;}',
+      '.bh-card-tag.skip{background:#f1f5f9;color:#64748b;}',
+      '.bh-card-tag.ok{background:#dcfce7;color:#15803d;}'
+    ].join('');
+    (document.head || document.documentElement).appendChild(style);
+
+    var root = document.createElement('div');
+    root.id = 'bh-native-root';
+    root.innerHTML =
+      '<div class="bh-bar">' +
+        '<span class="bh-brand"><span class="bh-dot"></span>BossHelper</span>' +
+        '<button type="button" id="bh-run-btn" class="bh-btn primary">▶ 开始自动投递</button>' +
+        '<button type="button" id="bh-pdf-btn" class="bh-btn">📄 定制当前岗位 PDF 简历</button>' +
+        '<button type="button" id="bh-cfg-btn" class="bh-btn">⚙ 筛选 / 高德 / AI / 简历</button>' +
+        '<span class="bh-stat" id="bh-stat-pill">已投 0 · 跳过 0</span>' +
+        '<span class="bh-log" id="bh-log-line">极速原生引擎就绪</span>' +
+      '</div>' +
+      '<div class="bh-drawer" id="bh-drawer">' +
+        '<div class="bh-tabs">' +
+          '<button type="button" class="bh-tab active" data-p="filter">筛选规则</button>' +
+          '<button type="button" class="bh-tab" data-p="amap">高德地图通勤</button>' +
+          '<button type="button" class="bh-tab" data-p="ai">AI 模型与筛选</button>' +
+          '<button type="button" class="bh-tab" data-p="resume">我的原始简历 (PDF 定制)</button>' +
+        '</div>' +
+        '<div class="bh-pane active" data-pane="filter">' +
+          '<div class="bh-chk-row">' +
+            '<label class="bh-chk"><input type="checkbox" id="c-outsource"> 屏蔽外包/Free岗</label>' +
+            '<label class="bh-chk"><input type="checkbox" id="c-cross"> 防跨行业误投</label>' +
+            '<label class="bh-chk"><input type="checkbox" id="c-hunter"> 过滤猎头</label>' +
+            '<label class="bh-chk"><input type="checkbox" id="c-inactive"> 过滤不活跃Boss</label>' +
+            '<label class="bh-chk"><input type="checkbox" id="c-dedup"> 跨平台同公司去重</label>' +
+            '<label class="bh-chk"><input type="checkbox" id="c-autonext"> 自动翻页续投</label>' +
+          '</div>' +
+          '<div class="bh-grid">' +
+            '<div class="bh-field"><label>标题必含词（逗号分隔）</label><input class="bh-inp" id="c-inc" placeholder="如 前端,Vue,React"></div>' +
+            '<div class="bh-field"><label>标题排除词（逗号分隔）</label><input class="bh-inp" id="c-exc" placeholder="如 实习,驻场,销售"></div>' +
+            '<div class="bh-field"><label>公司排除词（逗号分隔）</label><input class="bh-inp" id="c-comp" placeholder="如 某外包公司"></div>' +
+            '<div class="bh-field"><label>最低月薪下限 (K，0为不限)</label><input class="bh-inp" type="number" id="c-sal" min="0" max="200"></div>' +
+            '<div class="bh-field"><label>投递最短间隔 (秒)</label><input class="bh-inp" type="number" id="c-dmin" min="2" max="60"></div>' +
+            '<div class="bh-field"><label>投递最长间隔 (秒)</label><input class="bh-inp" type="number" id="c-dmax" min="3" max="120"></div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="bh-pane" data-pane="amap">' +
+          '<div class="bh-chk-row"><label class="bh-chk"><input type="checkbox" id="c-amap-en"> 启用高德地图通勤距离/时间筛选</label></div>' +
+          '<div class="bh-grid">' +
+            '<div class="bh-field"><label>高德 Web 服务 Key</label><input class="bh-inp" id="c-amap-key" placeholder="在高德开放平台申请"></div>' +
+            '<div class="bh-field"><label>居住地（地址或 经度,纬度）</label><input class="bh-inp" id="c-amap-orig" placeholder="如 北京市朝阳区望京SOHO"></div>' +
+            '<div class="bh-field"><label>所在城市</label><input class="bh-inp" id="c-amap-city" placeholder="如 北京"></div>' +
+            '<div class="bh-field"><label>通勤方式</label><select class="bh-sel" id="c-amap-mode"><option value="transit">公交地铁</option><option value="driving">驾车</option><option value="straight">仅直线距离</option></select></div>' +
+            '<div class="bh-field"><label>最大直线距离 (公里)</label><input class="bh-inp" type="number" id="c-amap-km" min="1" max="200"></div>' +
+            '<div class="bh-field"><label>最大通勤时间 (分钟)</label><input class="bh-inp" type="number" id="c-amap-min" min="5" max="300"></div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="bh-pane" data-pane="ai">' +
+          '<div class="bh-chk-row">' +
+            '<label class="bh-chk"><input type="checkbox" id="c-ai-en"> 启用 AI 岗位匹配筛选</label>' +
+            '<button type="button" class="bh-btn" id="p-ds">DeepSeek预设</button>' +
+            '<button type="button" class="bh-btn" id="p-db">豆包预设</button>' +
+            '<button type="button" class="bh-btn" id="p-ol">本地Ollama</button>' +
+          '</div>' +
+          '<div class="bh-grid">' +
+            '<div class="bh-field"><label>API 接口地址 (Base URL)</label><input class="bh-inp" id="c-ai-url"></div>' +
+            '<div class="bh-field"><label>API Key</label><input class="bh-inp" type="password" id="c-ai-key" placeholder="sk-..."></div>' +
+            '<div class="bh-field"><label>模型名 (Model)</label><input class="bh-inp" id="c-ai-model"></div>' +
+            '<div class="bh-field"><label>AI 最低通过分数 (0-100)</label><input class="bh-inp" type="number" id="c-ai-score" min="1" max="100"></div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="bh-pane" data-pane="resume">' +
+          '<div class="bh-field"><label>粘贴您的原始简历正文（本地安全存储，点击顶部“定制当前岗位 PDF 简历”时由 AI 严格基于真实经历生成 A4 PDF）</label>' +
+          '<textarea class="bh-txt" id="c-resume" placeholder="粘贴您的基本信息、核心技能、项目与工作经历、教育背景..."></textarea></div>' +
+        '</div>' +
+      '</div>';
+
+    container.insertBefore(root, container.firstChild);
+
+    var $ = function(sel) { return root.querySelector(sel); };
+    var runBtn = $('#bh-run-btn');
+    var pdfBtn = $('#bh-pdf-btn');
+    var cfgBtn = $('#bh-cfg-btn');
+    var drawer = $('#bh-drawer');
+    var statPill = $('#bh-stat-pill');
+    var logLine = $('#bh-log-line');
+
+    function setLog(msg) { logLine.textContent = msg; }
+
+    cfgBtn.onclick = function() { drawer.classList.toggle('open'); };
+    root.querySelectorAll('.bh-tab').forEach(function(tab) {
+      tab.onclick = function() {
+        var target = tab.getAttribute('data-p');
+        root.querySelectorAll('.bh-tab').forEach(function(t) { t.classList.toggle('active', t === tab); });
+        root.querySelectorAll('.bh-pane').forEach(function(p) { p.classList.toggle('active', p.getAttribute('data-pane') === target); });
+      };
+    });
+
+    // Hydrate form inputs
+    $('#c-outsource').checked = cfg.filterOutsource;
+    $('#c-cross').checked = cfg.filterCrossDomain;
+    $('#c-hunter').checked = cfg.filterHeadhunter;
+    $('#c-inactive').checked = cfg.filterInactive;
+    $('#c-dedup').checked = cfg.dedupCrossPlatform;
+    $('#c-autonext').checked = cfg.autoNextPage;
+    $('#c-inc').value = cfg.includeKw;
+    $('#c-exc').value = cfg.excludeKw;
+    $('#c-comp').value = cfg.excludeCompany;
+    $('#c-sal').value = cfg.minSalaryK;
+    $('#c-dmin').value = cfg.delayMinSec;
+    $('#c-dmax').value = cfg.delayMaxSec;
+    $('#c-amap-en').checked = cfg.amapEnable;
+    $('#c-amap-key').value = cfg.amapKey;
+    $('#c-amap-orig').value = cfg.amapOrigin;
+    $('#c-amap-city').value = cfg.amapCity;
+    $('#c-amap-mode').value = cfg.amapMode;
+    $('#c-amap-km').value = cfg.amapMaxStraightKm;
+    $('#c-amap-min').value = cfg.amapMaxMinutes;
+    $('#c-ai-en').checked = cfg.aiFilterEnable;
+    $('#c-ai-url').value = cfg.aiBaseUrl;
+    $('#c-ai-key').value = cfg.aiApiKey;
+    $('#c-ai-model').value = cfg.aiModel;
+    $('#c-ai-score').value = cfg.aiMinScore;
+    $('#c-resume').value = localStorage.getItem(RESUME_KEY) || '';
+
+    function syncCfgFromUi() {
+      cfg.filterOutsource = $('#c-outsource').checked;
+      cfg.filterCrossDomain = $('#c-cross').checked;
+      cfg.filterHeadhunter = $('#c-hunter').checked;
+      cfg.filterInactive = $('#c-inactive').checked;
+      cfg.dedupCrossPlatform = $('#c-dedup').checked;
+      cfg.autoNextPage = $('#c-autonext').checked;
+      cfg.includeKw = $('#c-inc').value.trim();
+      cfg.excludeKw = $('#c-exc').value.trim();
+      cfg.excludeCompany = $('#c-comp').value.trim();
+      cfg.minSalaryK = parseInt($('#c-sal').value, 10) || 0;
+      cfg.delayMinSec = Math.max(2, parseInt($('#c-dmin').value, 10) || 3);
+      cfg.delayMaxSec = Math.max(cfg.delayMinSec, parseInt($('#c-dmax').value, 10) || 6);
+      cfg.amapEnable = $('#c-amap-en').checked;
+      cfg.amapKey = $('#c-amap-key').value.trim();
+      cfg.amapOrigin = $('#c-amap-orig').value.trim();
+      cfg.amapCity = $('#c-amap-city').value.trim() || '北京';
+      cfg.amapMode = $('#c-amap-mode').value || 'transit';
+      cfg.amapMaxStraightKm = parseInt($('#c-amap-km').value, 10) || 25;
+      cfg.amapMaxMinutes = parseInt($('#c-amap-min').value, 10) || 60;
+      cfg.aiFilterEnable = $('#c-ai-en').checked;
+      cfg.aiBaseUrl = $('#c-ai-url').value.trim();
+      cfg.aiApiKey = $('#c-ai-key').value.trim();
+      cfg.aiModel = $('#c-ai-model').value.trim();
+      cfg.aiMinScore = parseInt($('#c-ai-score').value, 10) || 70;
+      localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+      localStorage.setItem(RESUME_KEY, $('#c-resume').value || '');
+      saveModelToHost();
+    }
+
+    drawer.addEventListener('change', syncCfgFromUi);
+    $('#c-resume').addEventListener('blur', syncCfgFromUi);
+
+    $('#p-ds').onclick = function() {
+      cfg.aiProvider = 'deepseek';
+      $('#c-ai-url').value = 'https://api.deepseek.com';
+      $('#c-ai-model').value = 'deepseek-chat';
+      syncCfgFromUi();
+      setLog('已切换 DeepSeek 预设 (deepseek-chat)');
+    };
+    $('#p-db').onclick = function() {
+      cfg.aiProvider = 'doubao';
+      $('#c-ai-url').value = 'https://ark.cn-beijing.volces.com/api/v3';
+      $('#c-ai-model').value = 'doubao-seed-2-0-lite-260215';
+      syncCfgFromUi();
+      setLog('已切换豆包方舟预设');
+    };
+    $('#p-ol').onclick = function() {
+      cfg.aiProvider = 'ollama';
+      $('#c-ai-url').value = 'http://127.0.0.1:11434/v1';
+      $('#c-ai-model').value = 'qwen2.5:7b';
+      syncCfgFromUi();
+      setLog('已切换本地 Ollama 预设');
+    };
+
+    // One-click AI Tailored A4 PDF Resume
+    pdfBtn.onclick = async function() {
+      syncCfgFromUi();
+      var baseResume = ($('#c-resume').value || '').trim();
+      if (baseResume.length < 20) {
+        drawer.classList.add('open');
+        root.querySelector('.bh-tab[data-p="resume"]').click();
+        setLog('请先在“我的原始简历”标签页粘贴您的简历内容');
+        return;
+      }
+      var detail = getActiveDetailInfo();
+      if (!detail.desc || detail.desc.length < 10) {
+        setLog('请先在左侧点击选中一个岗位以加载职位描述');
+        return;
+      }
+      pdfBtn.disabled = true;
+      pdfBtn.textContent = '⏳ AI 正在定制并生成 PDF...';
+      setLog('正在为 ' + (detail.company || '目标公司') + ' · ' + detail.title + ' 定制简历...');
+      var res = await callHost('ai:tailor-pdf', {
+        company: detail.company,
+        jobTitle: detail.title,
+        jdText: detail.desc,
+        baseResume: baseResume
+      }, 120000);
+      pdfBtn.disabled = false;
+      pdfBtn.textContent = '📄 定制当前岗位 PDF 简历';
+      if (res && res.success) {
+        setLog('✅ 定制 PDF 已保存：' + (res.filePath || '成功'));
+      } else if (res && res.canceled) {
+        setLog('已取消保存 PDF');
+      } else {
+        setLog('❌ 定制简历失败：' + ((res && res.error) || '未知错误'));
+      }
+    };
+
+    // Real-DOM Auto-Delivery Loop
+    var running = false;
+    var stopFlag = false;
+    var sentCount = 0;
+    var skipCount = 0;
+    var visitedCards = new WeakSet();
+
+    function markCard(card, ok, reason) {
+      var titleEl = card.querySelector('.job-name,.job-title');
+      if (!titleEl) return;
+      var old = titleEl.querySelector('.bh-card-tag');
+      if (old) old.remove();
+      var tag = document.createElement('span');
+      tag.className = 'bh-card-tag ' + (ok ? 'ok' : 'skip');
+      tag.textContent = reason;
+      titleEl.appendChild(tag);
+    }
+
+    function checkPreFilter(title, company, salary, fullText) {
+      var lowerTitle = title.toLowerCase();
+      var lowerAll = (title + ' ' + company + ' ' + fullText).toLowerCase();
+
+      if (cfg.filterOutsource && (OUTSOURCE_RE.test(title) || OUTSOURCE_RE.test(company))) {
+        return '外包/Free岗';
+      }
+      var customBl = runtimeCfg.customBlacklist || [];
+      if (customBl.some(function(b) { return b && lowerAll.indexOf(String(b).toLowerCase()) !== -1; })) {
+        return '自定义黑名单';
+      }
+      if (cfg.filterHeadhunter && /猎头/.test(fullText)) {
+        return '猎头岗';
+      }
+      if (cfg.dedupCrossPlatform && company) {
+        var normC = normCompany(company);
+        if (normC.length >= 2 && runtimeCfg.appliedCompanies.indexOf(normC) !== -1) {
+          return '已投过(跨平台)';
+        }
+      }
+      var incList = (cfg.includeKw || '').split(/[,，\s]+/).map(function(s) { return s.trim().toLowerCase(); }).filter(Boolean);
+      if (incList.length > 0 && !incList.some(function(k) { return lowerTitle.indexOf(k) !== -1; })) {
+        return '非目标岗位';
+      }
+      if (cfg.filterCrossDomain && incList.length === 0) {
+        var ex = detectCurrentExpectText();
+        var isTech = !ex || TECH_EXPECT_RE.test(ex);
+        if (isTech && NON_TECH_TITLE_RE.test(title)) {
+          return '跨行业无关';
+        }
+      }
+      var excList = (cfg.excludeKw || '').split(/[,，\s]+/).map(function(s) { return s.trim().toLowerCase(); }).filter(Boolean);
+      if (excList.some(function(k) { return lowerTitle.indexOf(k) !== -1; })) {
+        return '标题排除';
+      }
+      var compExc = (cfg.excludeCompany || '').split(/[,，\s]+/).map(function(s) { return s.trim().toLowerCase(); }).filter(Boolean);
+      if (compExc.some(function(k) { return company.toLowerCase().indexOf(k) !== -1; })) {
+        return '公司排除';
+      }
+      if (cfg.minSalaryK > 0) {
+        var minK = parseMinSalaryK(salary);
+        if (minK > 0 && minK < cfg.minSalaryK) return '薪资低于' + cfg.minSalaryK + 'K';
+      }
+      return null;
+    }
+
+    runBtn.onclick = async function() {
+      if (running) {
+        stopFlag = true;
+        runBtn.textContent = '正在暂停...';
+        return;
+      }
+      syncCfgFromUi();
+      running = true;
+      stopFlag = false;
+      runBtn.className = 'bh-btn danger';
+      runBtn.textContent = '⏸ 暂停自动投递';
+
+      var noNewRounds = 0;
+      while (!stopFlag) {
+        if (detectCaptchaVisible()) {
+          postIpc({ kind: 'boss:verification-required', message: 'BOSS 直聘触发安全验证，请手动完成后继续' });
+          setLog('⚠️ 触发安全验证已暂停');
+          break;
+        }
+        if (runtimeCfg.todayCount + sentCount >= runtimeCfg.dailyLimit) {
+          setLog('✅ 已达到今日单平台投递上限 (' + runtimeCfg.dailyLimit + ')');
+          break;
+        }
+
+        var cards = Array.from(document.querySelectorAll('.job-card-wrapper,.job-card-box,.rec-job-list > li,.job-list-box > li'));
+        var nextCard = cards.find(function(c) { return !visitedCards.has(c) && c.offsetParent !== null; });
+
+        if (!nextCard) {
+          if (!cfg.autoNextPage || noNewRounds >= 4) {
+            setLog('本轮职位已全部处理完毕');
+            break;
+          }
+          noNewRounds++;
+          setLog('正在滚动加载更多职位...');
+          window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+          await new Promise(function(r) { setTimeout(r, 2200); });
+          continue;
+        }
+
+        noNewRounds = 0;
+        visitedCards.add(nextCard);
+        var titleText = ((nextCard.querySelector('.job-name,.job-title') || {}).textContent || '').trim();
+        var compText = ((nextCard.querySelector('.boss-name,.company-name,.brand-name') || {}).textContent || '').trim();
+        var salText = ((nextCard.querySelector('.job-salary,.salary') || {}).textContent || '').trim();
+        var fullText = (nextCard.textContent || '').trim();
+
+        var preSkip = checkPreFilter(titleText, compText, salText, fullText);
+        if (preSkip) {
+          skipCount++;
+          markCard(nextCard, false, '跳过:' + preSkip);
+          statPill.textContent = '已投 ' + sentCount + ' · 跳过 ' + skipCount;
+          continue;
+        }
+
+        // Click card to load right-side detail panel
+        nextCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        nextCard.click();
+        setLog('查看详情：' + titleText);
+        await new Promise(function(r) { setTimeout(r, 1100); });
+
+        if (detectCaptchaVisible()) {
+          postIpc({ kind: 'boss:verification-required', message: 'BOSS 直聘触发安全验证，请手动完成后继续' });
+          setLog('⚠️ 触发安全验证已暂停');
+          break;
+        }
+
+        var detail = getActiveDetailInfo();
+        var chatBtn = document.querySelector('.job-detail-box .op-btn-chat,.job-detail-header .btn-startchat,a.op-btn-chat');
+        var chatTxt = ((chatBtn && chatBtn.textContent) || '').trim();
+        if (!chatBtn || /继续沟通/.test(chatTxt)) {
+          skipCount++;
+          markCard(nextCard, false, '已沟通');
+          statPill.textContent = '已投 ' + sentCount + ' · 跳过 ' + skipCount;
+          continue;
+        }
+
+        if (cfg.filterInactive && /本月活跃|半年前|较久|年前/.test(detail.activeTime)) {
+          skipCount++;
+          markCard(nextCard, false, '不活跃');
+          statPill.textContent = '已投 ' + sentCount + ' · 跳过 ' + skipCount;
+          continue;
+        }
+
+        // Amap commute check via Rust backend
+        if (cfg.amapEnable && cfg.amapKey && cfg.amapOrigin && detail.address) {
+          setLog('高德测算通勤：' + detail.address);
+          var amapRes = await callHost('amap:commute', {
+            apiKey: cfg.amapKey,
+            origin: cfg.amapOrigin,
+            destination: detail.address,
+            city: cfg.amapCity,
+            mode: cfg.amapMode
+          }, 15000);
+          if (amapRes && amapRes.ok) {
+            if (amapRes.straightKm != null && amapRes.straightKm > cfg.amapMaxStraightKm) {
+              skipCount++;
+              markCard(nextCard, false, '距离' + amapRes.straightKm + 'km超限');
+              statPill.textContent = '已投 ' + sentCount + ' · 跳过 ' + skipCount;
+              continue;
+            }
+            if (amapRes.commuteMinutes != null && amapRes.commuteMinutes > cfg.amapMaxMinutes) {
+              skipCount++;
+              markCard(nextCard, false, '通勤' + amapRes.commuteMinutes + '分超限');
+              statPill.textContent = '已投 ' + sentCount + ' · 跳过 ' + skipCount;
+              continue;
+            }
+          }
+        }
+
+        // AI screening via Rust backend
+        if (cfg.aiFilterEnable && detail.desc) {
+          setLog('AI 评估匹配度：' + titleText);
+          var aiRes = await callHost('ai:quick-assist', {
+            mode: 'score',
+            platform: 'BOSS 直聘',
+            pageTitle: titleText + ' - ' + (detail.company || compText),
+            jdText: detail.desc
+          }, 45000);
+          if (aiRes && aiRes.ok && aiRes.text) {
+            var scoreMatch = aiRes.text.match(/(\d{1,3})\s*分/);
+            var score = scoreMatch ? parseInt(scoreMatch[1], 10) : 75;
+            if (score < cfg.aiMinScore) {
+              skipCount++;
+              markCard(nextCard, false, 'AI ' + score + '分跳过');
+              statPill.textContent = '已投 ' + sentCount + ' · 跳过 ' + skipCount;
+              continue;
+            }
+          }
+        }
+
+        // Click "立即沟通"
+        chatBtn.click();
+        sentCount++;
+        markCard(nextCard, true, '✓ 已投递');
+        statPill.textContent = '已投 ' + sentCount + ' · 跳过 ' + skipCount;
+        setLog('✅ 已投递：' + (detail.company || compText) + ' · ' + titleText);
+        postIpc({
+          kind: 'delivery:record',
+          platform: 'BOSS 直聘',
+          company: detail.company || compText,
+          jobTitle: titleText
+        });
+
+        // Close optional post-greet modal if it appears
+        await new Promise(function(r) { setTimeout(r, 900); });
+        var stayBtn = document.querySelector('.greet-boss-dialog .cancel-btn,.dialog-wrap .btn-outline');
+        if (stayBtn && /留在此页|取消|继续浏览/.test(stayBtn.textContent || '')) {
+          stayBtn.click();
+        }
+
+        var waitMs = (cfg.delayMinSec + Math.random() * Math.max(1, cfg.delayMaxSec - cfg.delayMinSec)) * 1000;
+        await new Promise(function(r) { setTimeout(r, waitMs); });
+      }
+
+      running = false;
+      runBtn.className = 'bh-btn primary';
+      runBtn.textContent = '▶ 开始自动投递';
+    };
+  }
+
+  function tryMount() {
+    mountBossBar();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', tryMount, { once: true });
+  } else {
+    tryMount();
+  }
+  setInterval(tryMount, 1500);
+})();"#;

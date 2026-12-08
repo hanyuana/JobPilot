@@ -123,7 +123,6 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "dirs 5.0.1",
- "flate2",
  "hex",
  "image",
  "md-5",

@@ -18,7 +18,11 @@ use tao::platform::windows::WindowExtWindows;
 #[cfg(target_os = "windows")]
 use wry::WebViewBuilderExtWindows;
 
-use crate::ai_proxy::{diagnose_ai_models, execute_ai_quick_assist, execute_streaming_ai_fetch};
+use crate::ai_proxy::{
+    diagnose_ai_models, execute_ai_quick_assist, execute_streaming_ai_fetch,
+    generate_tailored_resume_html,
+};
+use crate::amap::AmapService;
 use crate::app_settings::{AppSettings, DeliveryLedger};
 use crate::backup::{
     default_app_data_dir, default_backup_filename, export_backup_zip, restore_backup_zip,
@@ -39,7 +43,9 @@ use crate::logger::RuntimeLogger;
 use crate::menu::{build_application_menu, build_tray_menu, AppMenuAction};
 use crate::multi_platform::MULTI_PLATFORM_HELPER_JS;
 use crate::notify::{play_alert_beep, send_windows_notification};
-use crate::pdf::{handle_save_pdf_with_picker, render_html_to_pdf_file, PdfSaveRequest};
+use crate::pdf::{
+    handle_save_pdf_with_picker, render_html_to_pdf_file, PdfSaveRequest, PdfSaveResult,
+};
 use crate::power_hotkey::{set_prevent_sleep, spawn_boss_key_listener};
 use crate::proxy::{build_webview_browser_args_for_mode, detect_system_proxy};
 use crate::storage::ExtensionStorage;
@@ -258,6 +264,8 @@ pub fn run_desktop_app() -> Result<()> {
     let ipc_provider = Arc::clone(&comctx_provider);
     let ipc_logger = logger.clone();
     let ipc_storage = storage.clone();
+    let amap_service = AmapService::new();
+    let ipc_amap = amap_service.clone();
 
     let nav_proxy = proxy.clone();
     let popup_proxy = proxy.clone();
@@ -396,10 +404,71 @@ pub fn run_desktop_app() -> Result<()> {
                         let text_json =
                             serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".to_string());
                         let js = format!(
-                            "window.__BOSS_HELPER_MULTI_AI_RESULT__ && window.__BOSS_HELPER_MULTI_AI_RESULT__({req_id_json}, {ok}, {text_json});"
+                            "window.__BOSS_HELPER_MULTI_AI_RESULT__ && window.__BOSS_HELPER_MULTI_AI_RESULT__({req_id_json}, {ok}, {text_json}); window.__BH_NATIVE_CALLBACK__ && window.__BH_NATIVE_CALLBACK__({req_id_json}, {{ ok: {ok}, text: {text_json} }});"
                         );
                         let _ = proxy_clone.send_event(UserEvent::EvaluateMainJs(js));
                     });
+                }
+                IpcRequest::AmapCommute(amap_req) => {
+                    let client = ipc_http_client.clone();
+                    let amap = ipc_amap.clone();
+                    let proxy_clone = ipc_proxy.clone();
+                    thread::spawn(move || {
+                        let req_id_json = serde_json::to_string(&amap_req.request_id)
+                            .unwrap_or_else(|_| "\"\"".to_string());
+                        let res = amap.evaluate_commute(&client, &amap_req);
+                        let res_json = serde_json::to_string(&res)
+                            .unwrap_or_else(|_| r#"{"ok":false,"passed":true,"summary":"序列化失败"}"#.to_string());
+                        let js = format!(
+                            "window.__BH_NATIVE_CALLBACK__ && window.__BH_NATIVE_CALLBACK__({req_id_json}, {res_json});"
+                        );
+                        let _ = proxy_clone.send_event(UserEvent::EvaluateMainJs(js));
+                    });
+                }
+                IpcRequest::AiTailorPdf(tailor_req) => {
+                    let st = ipc_storage.clone();
+                    let client = ipc_http_client.clone();
+                    let proxy_clone = ipc_proxy.clone();
+                    thread::spawn(move || {
+                        let req_id_json = serde_json::to_string(&tailor_req.request_id)
+                            .unwrap_or_else(|_| "\"\"".to_string());
+                        let result = match generate_tailored_resume_html(&st, &client, &tailor_req) {
+                            Ok((html, default_file_name)) => handle_save_pdf_with_picker(
+                                PdfSaveRequest {
+                                    html,
+                                    file_name: Some(default_file_name),
+                                },
+                                show_save_pdf_dialog,
+                                render_html_to_pdf_file,
+                            ),
+                            Err(err) => PdfSaveResult::err(err),
+                        };
+                        let res_json = serde_json::to_string(&result)
+                            .unwrap_or_else(|_| r#"{"success":false,"error":"序列化失败"}"#.to_string());
+                        let js = format!(
+                            "window.__BH_NATIVE_CALLBACK__ && window.__BH_NATIVE_CALLBACK__({req_id_json}, {res_json});"
+                        );
+                        let _ = proxy_clone.send_event(UserEvent::EvaluateMainJs(js));
+                    });
+                }
+                IpcRequest::AiSaveModel {
+                    provider,
+                    base_url,
+                    api_key,
+                    model,
+                } => {
+                    let entry = serde_json::json!([{
+                        "key": "default",
+                        "name": provider,
+                        "data": {
+                            "provider": provider,
+                            "base_url": base_url,
+                            "api_key": api_key,
+                            "model": model
+                        }
+                    }]);
+                    let _ = ipc_storage.storage_set("local:conf-model", entry);
+                    let _ = ipc_storage.flush();
                 }
                 IpcRequest::DeliveryRecord {
                     platform,

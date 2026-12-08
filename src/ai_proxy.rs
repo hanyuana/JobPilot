@@ -461,6 +461,287 @@ pub fn execute_ai_quick_assist(
     Ok(cleaned)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiTailorResumeRequest {
+    pub request_id: String,
+    #[serde(default)]
+    pub company: String,
+    #[serde(default)]
+    pub job_title: String,
+    #[serde(default)]
+    pub jd_text: String,
+    #[serde(default)]
+    pub base_resume: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TailoredResumeExperience {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    org: String,
+    #[serde(default)]
+    period: String,
+    #[serde(default)]
+    highlights: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TailoredResumeDoc {
+    #[serde(default)]
+    target_company: String,
+    #[serde(default)]
+    target_position: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    contact: String,
+    #[serde(default)]
+    summary: String,
+    #[serde(default)]
+    matched_keywords: Vec<String>,
+    #[serde(default)]
+    skills: Vec<String>,
+    #[serde(default)]
+    experience: Vec<TailoredResumeExperience>,
+    #[serde(default)]
+    education: Vec<String>,
+}
+
+fn escape_html(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// Extracts the first JSON object `{...}` from a model output string after stripping `<think>` tags.
+pub fn extract_json_object(raw: &str) -> Option<Value> {
+    let cleaned = strip_think_tags(raw);
+    if let Ok(v) = serde_json::from_str::<Value>(&cleaned) {
+        if v.is_object() {
+            return Some(v);
+        }
+    }
+    let start = cleaned.find('{')?;
+    let end = cleaned.rfind('}')?;
+    if end > start {
+        serde_json::from_str::<Value>(&cleaned[start..=end]).ok()
+    } else {
+        None
+    }
+}
+
+/// Renders a clean, print-ready A4 HTML resume from AI-tailored structured data.
+fn render_tailored_resume_html(doc: &TailoredResumeDoc) -> String {
+    let keywords_html: String = doc
+        .matched_keywords
+        .iter()
+        .map(|k| format!("<span class=\"tag\">{}</span>", escape_html(k)))
+        .collect();
+    let skills_html: String = doc
+        .skills
+        .iter()
+        .map(|s| format!("<span class=\"skill\">{}</span>", escape_html(s)))
+        .collect();
+    let exp_html: String = doc
+        .experience
+        .iter()
+        .map(|exp| {
+            let bullets: String = exp
+                .highlights
+                .iter()
+                .map(|h| format!("<li>{}</li>", escape_html(h)))
+                .collect();
+            format!(
+                "<div class=\"exp-item\"><div class=\"exp-head\"><b>{}</b><span>{} · {}</span></div><ul>{}</ul></div>",
+                escape_html(&exp.title),
+                escape_html(&exp.org),
+                escape_html(&exp.period),
+                bullets
+            )
+        })
+        .collect();
+    let edu_html: String = doc
+        .education
+        .iter()
+        .map(|e| format!("<li>{}</li>", escape_html(e)))
+        .collect();
+
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>{} - 定制简历</title>
+<style>
+  body {{ font-family: "Microsoft YaHei", "PingFang SC", -apple-system, sans-serif; color: #1d1d1f; line-height: 1.6; font-size: 13px; margin: 0; padding: 0; }}
+  .hdr {{ border-bottom: 2px solid #00bebd; padding-bottom: 12px; margin-bottom: 16px; }}
+  .name {{ font-size: 22px; font-weight: 700; }}
+  .target {{ font-size: 13px; color: #007a7a; margin-top: 4px; font-weight: 600; }}
+  .contact {{ font-size: 12px; color: #555; margin-top: 4px; }}
+  h2 {{ font-size: 15px; color: #111; border-left: 3.5px solid #00bebd; padding-left: 8px; margin: 16px 0 8px; }}
+  .tags {{ display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }}
+  .tag {{ background: #e6f7f7; color: #007a7a; padding: 2px 8px; border-radius: 4px; font-size: 11.5px; }}
+  .skill {{ background: #f2f3f5; color: #222; padding: 3px 9px; border-radius: 4px; font-size: 12px; }}
+  .exp-item {{ margin-bottom: 12px; }}
+  .exp-head {{ display: flex; justify-content: space-between; font-size: 13.5px; margin-bottom: 4px; }}
+  .exp-head span {{ color: #666; font-size: 12px; }}
+  ul {{ margin: 4px 0 0 18px; padding: 0; }}
+  li {{ margin-bottom: 3px; }}
+</style>
+</head>
+<body>
+  <div class="hdr">
+    <div class="name">{}</div>
+    <div class="target">应聘方向：{} · {}</div>
+    <div class="contact">{}</div>
+    <div class="tags">{}</div>
+  </div>
+  <h2>职业摘要</h2>
+  <p>{}</p>
+  <h2>核心技能</h2>
+  <div class="tags">{}</div>
+  <h2>项目与工作经历</h2>
+  {}
+  <h2>教育背景</h2>
+  <ul>{}</ul>
+</body>
+</html>"#,
+        escape_html(&doc.target_position),
+        escape_html(if doc.name.is_empty() { "个人定制简历" } else { &doc.name }),
+        escape_html(&doc.target_company),
+        escape_html(&doc.target_position),
+        escape_html(&doc.contact),
+        keywords_html,
+        escape_html(&doc.summary),
+        skills_html,
+        exp_html,
+        edu_html
+    )
+}
+
+/// Generates a tailored A4 HTML resume for the target job using the configured AI model.
+pub fn generate_tailored_resume_html(
+    storage: &ExtensionStorage,
+    http_client: &BackgroundHttpClient,
+    req: &AiTailorResumeRequest,
+) -> Result<(String, String), String> {
+    if req.base_resume.trim().len() < 20 {
+        return Err("请先在面板中填写或粘贴您的原始简历内容（至少 20 字）".to_string());
+    }
+    if req.jd_text.trim().len() < 10 {
+        return Err("未获取到目标岗位描述，请先点击选中一个岗位后再定制简历".to_string());
+    }
+
+    let jd_snip: String = req.jd_text.chars().take(4000).collect();
+    let resume_snip: String = req.base_resume.chars().take(8000).collect();
+    let prompt = format!(
+        "你是严谨的中文简历定制专家。请根据目标岗位要求，仅基于求职者原简历中真实存在的事实，生成一份针对该公司的定制简历。\n\
+         规则：\n\
+         1. 绝不捏造或夸大技能、公司、学历、项目经历与工作年限。\n\
+         2. 优先把与岗位最匹配的真实经历与量化成果放在前面。\n\
+         3. 只返回合法 JSON，不要输出任何额外说明：\n\
+         {{\"targetCompany\":\"公司\",\"targetPosition\":\"岗位\",\"name\":\"姓名(原简历无则留空)\",\"contact\":\"联系方式(原简历无则留空)\",\"summary\":\"针对该岗位的3句职业摘要\",\"matchedKeywords\":[\"匹配关键词\"],\"skills\":[\"技能\"],\"experience\":[{{\"title\":\"职位/项目名\",\"org\":\"公司\",\"period\":\"时间\",\"highlights\":[\"成果1\",\"成果2\"]}}],\"education\":[\"学历信息\"]}}\n\n\
+         目标公司：{}\n目标岗位：{}\n岗位要求：\n{}\n\n原始简历：\n{}",
+        req.company, req.job_title, jd_snip, resume_snip
+    );
+
+    let quick_req = AiQuickAssistRequest {
+        request_id: req.request_id.clone(),
+        mode: "raw".to_string(),
+        platform: "BOSS 直聘".to_string(),
+        page_title: req.job_title.clone(),
+        jd_text: prompt,
+    };
+
+    let raw_reply = execute_ai_raw_prompt(storage, http_client, &quick_req.jd_text)?;
+    let json_val = extract_json_object(&raw_reply)
+        .ok_or_else(|| "AI 返回的简历格式不是有效 JSON，请重试".to_string())?;
+    let mut doc: TailoredResumeDoc = serde_json::from_value(json_val)
+        .map_err(|e| format!("解析定制简历字段失败: {e}"))?;
+    if doc.target_company.is_empty() {
+        doc.target_company = req.company.clone();
+    }
+    if doc.target_position.is_empty() {
+        doc.target_position = req.job_title.clone();
+    }
+    let html = render_tailored_resume_html(&doc);
+    let safe_name = format!(
+        "定制简历_{}_{}.pdf",
+        doc.target_company.replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_"),
+        doc.target_position.replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_")
+    );
+    Ok((html, safe_name))
+}
+
+/// Calls the first configured AI model with a raw user prompt and returns cleaned text.
+pub fn execute_ai_raw_prompt(
+    storage: &ExtensionStorage,
+    http_client: &BackgroundHttpClient,
+    prompt: &str,
+) -> Result<String, String> {
+    let models_val = storage
+        .storage_get("local:conf-model", None)
+        .ok()
+        .filter(|v| v.as_array().map(|a| !a.is_empty()).unwrap_or(false))
+        .or_else(|| storage.storage_get("sync:conf-model", None).ok())
+        .unwrap_or(Value::Array(vec![]));
+
+    let active_model = models_val
+        .as_array()
+        .and_then(|arr| {
+            arr.iter().find(|item| {
+                let d = item.get("data").unwrap_or(&Value::Null);
+                let ok_url = d.get("base_url").and_then(Value::as_str).map(|s| !s.trim().is_empty()).unwrap_or(false);
+                let ok_key = d.get("api_key").and_then(Value::as_str).map(|s| !s.trim().is_empty()).unwrap_or(false);
+                let ok_model = d.get("model").and_then(Value::as_str).map(|s| !s.trim().is_empty()).unwrap_or(false);
+                ok_url && ok_key && ok_model
+            })
+        })
+        .ok_or_else(|| "尚未配置可用 AI 模型，请在面板的“AI 配置”中填写接口地址、API Key 和模型名。".to_string())?;
+
+    let data = active_model.get("data").unwrap_or(&Value::Null);
+    let base_url = data.get("base_url").and_then(Value::as_str).unwrap_or("").trim().trim_end_matches('/');
+    let api_key = data.get("api_key").and_then(Value::as_str).unwrap_or("").trim();
+    let model = data.get("model").and_then(Value::as_str).unwrap_or("").trim();
+
+    let endpoint = format!("{base_url}/chat/completions");
+    let client = http_client.client_for_url(&endpoint);
+    let payload = json!({
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.25,
+        "stream": false
+    });
+
+    let resp = client
+        .post(&endpoint)
+        .timeout(Duration::from_secs(90))
+        .header("Content-Type", "application/json")
+        .header("Authorization", format!("Bearer {api_key}"))
+        .json(&payload)
+        .send()
+        .map_err(|e| format!("AI 请求失败: {e}"))?;
+
+    let status = resp.status();
+    let body_text = resp.text().unwrap_or_default();
+    if !status.is_success() {
+        let snippet: String = body_text.chars().take(160).collect();
+        return Err(format!("AI 接口返回 HTTP {}: {}", status.as_u16(), snippet));
+    }
+    let parsed: Value = serde_json::from_str(&body_text).map_err(|e| format!("解析 AI 返回失败: {e}"))?;
+    let content = parsed["choices"][0]["message"]["content"].as_str().unwrap_or("").trim();
+    let cleaned = strip_think_tags(content);
+    if cleaned.is_empty() {
+        return Err("AI 未返回有效正文".to_string());
+    }
+    Ok(cleaned)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

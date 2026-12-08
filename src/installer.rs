@@ -40,16 +40,6 @@ pub fn export_editable_extension_dir(base_dir: impl AsRef<Path>) -> Result<PathB
         fs::write(&content_css_path, embedded.content_css.as_bytes())?;
     }
 
-    let boss_css_path = assets_dir.join("boss.css");
-    if !boss_css_path.exists() {
-        fs::write(&boss_css_path, embedded.boss_css.as_bytes())?;
-    }
-
-    let boss_js_path = ext_dir.join("boss.js");
-    if !boss_js_path.exists() {
-        fs::write(&boss_js_path, embedded.boss_js.as_bytes())?;
-    }
-
     let icon_path = icons_dir.join("256.png");
     if !icon_path.exists() {
         fs::write(&icon_path, EMBEDDED_ICON_PNG)?;
@@ -57,11 +47,9 @@ pub fn export_editable_extension_dir(base_dir: impl AsRef<Path>) -> Result<PathB
 
     let readme_path = ext_dir.join("README-编辑说明.txt");
     if !readme_path.exists() {
-        let guide = "BossHelper 扩展热编辑目录\r\n\
-                     ========================\r\n\
-                     1. 直接修改本目录下的 boss.js、content-scripts/content.css 或 assets/boss.css。\r\n\
-                     2. 在 BossHelper 窗口按 Ctrl+R (刷新) 即可实时生效，无需重启程序。\r\n\
-                     3. 若需恢复默认内置版本，只需删除修改过的文件即可自动回退到程序内嵌版本。\r\n";
+        let guide = "BossHelper (全原生 Rust 极速引擎版)\r\n\
+                     ===================================\r\n\
+                     本版本已移除 4.65MB 旧版压缩脚本，采用原生 Rust + 轻量化引擎。\r\n";
         fs::write(&readme_path, guide.as_bytes())?;
     }
 
@@ -204,9 +192,7 @@ mod tests {
             chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
         let ext_dir = export_editable_extension_dir(&temp_dir).unwrap();
-        assert!(ext_dir.join("boss.js").exists());
         assert!(ext_dir.join("content-scripts").join("content.css").exists());
-        assert!(ext_dir.join("assets").join("boss.css").exists());
         assert!(ext_dir.join("icons").join("256.png").exists());
         assert!(ext_dir.join("README-编辑说明.txt").exists());
         let _ = fs::remove_dir_all(&temp_dir);
