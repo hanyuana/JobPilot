@@ -117,9 +117,76 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       .toLowerCase();
   }
 
+  // Passive cache for BOSS /wapi/ JSON job metadata (plaintext salaryDesc, brandName, goldHunter)
+  var jobMetaByKey = new Map();
+  function cacheJobList(list) {
+    if (!Array.isArray(list)) return;
+    for (var i = 0; i < list.length; i++) {
+      var j = list[i];
+      if (!j || !j.jobName) continue;
+      var meta = {
+        salaryDesc: String(j.salaryDesc || ''),
+        brandName: String(j.brandName || ''),
+        goldHunter: Number(j.goldHunter || 0),
+        activeTimeDesc: String(j.activeTimeDesc || '')
+      };
+      var k1 = (String(j.jobName).trim() + '|' + meta.brandName.trim()).toLowerCase();
+      jobMetaByKey.set(k1, meta);
+      var k2 = String(j.jobName).trim().toLowerCase();
+      if (!jobMetaByKey.has(k2)) jobMetaByKey.set(k2, meta);
+    }
+  }
+  function lookupJobMeta(title, comp) {
+    var t = String(title || '').trim().toLowerCase();
+    var c = String(comp || '').trim().toLowerCase();
+    if (c && jobMetaByKey.has(t + '|' + c)) return jobMetaByKey.get(t + '|' + c);
+    return jobMetaByKey.get(t) || null;
+  }
+  try {
+    var origOpen = XMLHttpRequest.prototype.open;
+    var origSend = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function(method, url) {
+      this.__bhUrl = String(url || '');
+      return origOpen.apply(this, arguments);
+    };
+    XMLHttpRequest.prototype.send = function() {
+      if (this.__bhUrl && /\/wapi\/zpgeek\/(search\/joblist|pc\/recommend\/job\/list|job\/detail)/.test(this.__bhUrl)) {
+        this.addEventListener('load', function() {
+          try {
+            var json = JSON.parse(this.responseText || '{}');
+            var zp = json && json.zpData;
+            if (zp && Array.isArray(zp.jobList)) cacheJobList(zp.jobList);
+            if (zp && zp.jobInfo) cacheJobList([zp.jobInfo]);
+          } catch (_) {}
+        });
+      }
+      return origSend.apply(this, arguments);
+    };
+  } catch (_) {}
+
+  function decodeBossSalary(raw) {
+    var s = String(raw || '');
+    var out = '';
+    for (var i = 0; i < s.length; i++) {
+      var code = s.charCodeAt(i);
+      // BOSS 直聘私有字体加密：U+E031..U+E03A -> '0'..'9'
+      if (code >= 0xE031 && code <= 0xE03A) {
+        out += String(code - 0xE031);
+      } else {
+        out += s.charAt(i);
+      }
+    }
+    return out;
+  }
+
   function parseMinSalaryK(salaryText) {
-    var m = String(salaryText || '').match(/(\d+)\s*[-~]\s*(\d+)\s*[kK]/);
+    var decoded = decodeBossSalary(salaryText);
+    var m = decoded.match(/(\d+)\s*[-~]\s*(\d+)\s*[kK]/);
     if (m) return parseInt(m[1], 10) || 0;
+    var ym = decoded.match(/(\d+)\s*[-~]\s*(\d+)\s*元\s*\/\s*月/);
+    if (ym) return Math.round((parseInt(ym[1], 10) || 0) / 1000);
+    var dm = decoded.match(/(\d+)\s*[-~]\s*(\d+)\s*元\s*\/\s*天/);
+    if (dm) return Math.max(1, Math.round(((parseInt(dm[1], 10) || 0) * 22) / 1000));
     return 0;
   }
 
@@ -169,12 +236,14 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
   function getActiveDetailInfo() {
     var titleEl = document.querySelector('.job-detail-box .job-name,.job-detail-header .name,.job-detail-body .job-name,.detail-box .job-name');
     var compEl = document.querySelector('.job-detail-box .boss-info-attr,.job-detail-header .company-name,.job-detail-box .company-name,.company-info .name');
+    var salEl = document.querySelector('.job-detail-header .job-salary,.job-detail-box .job-salary,.job-detail-header .salary,.job-detail-box .salary');
     var descEl = document.querySelector('.job-detail-box .desc,.job-detail-body .desc,.job-sec-text,.job-detail-section .desc');
     var addrEl = document.querySelector('.job-address-desc,.location-address,.job-detail-box .address');
     var activeEl = document.querySelector('.boss-active-time,.boss-info-attr .active-time,.job-detail-box .active-time');
     return {
       title: ((titleEl && titleEl.textContent) || '').trim(),
       company: ((compEl && compEl.textContent) || '').split(/[·•\s]+/)[0].trim(),
+      salary: decodeBossSalary((salEl && salEl.textContent) || '').trim(),
       desc: ((descEl && descEl.textContent) || '').trim(),
       address: ((addrEl && addrEl.textContent) || '').trim(),
       activeTime: ((activeEl && activeEl.textContent) || '').trim()
@@ -386,6 +455,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     }
 
     drawer.addEventListener('change', syncCfgFromUi);
+    drawer.addEventListener('input', syncCfgFromUi);
     $('#c-resume').addEventListener('blur', syncCfgFromUi);
 
     $('#p-ds').onclick = function() {
@@ -499,7 +569,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       if (!cleanTitle || cleanTitle.length < 2) {
         return '标题无效';
       }
-      if (cfg.filterOutsource && (OUTSOURCE_RE.test(cleanTitle) || OUTSOURCE_RE.test(company))) {
+      if (cfg.filterOutsource && OUTSOURCE_RE.test(cleanTitle + ' ' + company + ' ' + String(fullText || '').slice(0, 260))) {
         return '外包/Free岗';
       }
       var customBl = runtimeCfg.customBlacklist || [];
@@ -638,9 +708,26 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         noNewRounds = 0;
         visitedCards.add(nextCard);
         var titleText = ((nextCard.querySelector('.job-name,.job-title') || {}).textContent || '').trim();
-        var compText = ((nextCard.querySelector('.boss-name,.company-name,.brand-name') || {}).textContent || '').trim();
-        var salText = ((nextCard.querySelector('.job-salary,.salary') || {}).textContent || '').trim();
+        var compText = ((nextCard.querySelector('.boss-name,.company-name,.brand-name,.job-card-footer .boss-name') || {}).textContent || '').trim();
+        var salText = decodeBossSalary((nextCard.querySelector('.job-salary,.salary') || {}).textContent || '').trim();
         var fullText = (nextCard.textContent || '').trim();
+        var meta = lookupJobMeta(titleText, compText);
+        if (meta) {
+          if (meta.salaryDesc) salText = decodeBossSalary(meta.salaryDesc);
+          if (meta.brandName && !compText) compText = meta.brandName;
+          if (cfg.filterHeadhunter && meta.goldHunter === 1) {
+            skipCount++;
+            markCard(nextCard, false, '跳过:猎头岗');
+            statPill.textContent = '已投 ' + sentCount + ' · 跳过 ' + skipCount;
+            continue;
+          }
+        }
+        if (cfg.filterHeadhunter && nextCard.querySelector('[class*="hunter"],[class*="headhunter"]')) {
+          skipCount++;
+          markCard(nextCard, false, '跳过:猎头岗');
+          statPill.textContent = '已投 ' + sentCount + ' · 跳过 ' + skipCount;
+          continue;
+        }
 
         var preSkip = checkPreFilter(titleText, compText, salText, fullText);
         if (preSkip) {
@@ -664,9 +751,10 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         }
 
         var detail = getActiveDetailInfo();
-        // Layer 3: 右侧详情页真实标题二次校验，防卡片错位或推荐流误投
+        // Layer 3: 右侧详情页真实标题 + 真实薪资二次校验
         var realTitle = detail.title || titleText;
-        var detailSkip = checkPreFilter(realTitle, detail.company || compText, salText, fullText + ' ' + detail.desc.slice(0, 300));
+        var realSalary = detail.salary || salText;
+        var detailSkip = checkPreFilter(realTitle, detail.company || compText, realSalary, fullText + ' ' + detail.desc.slice(0, 300));
         if (detailSkip) {
           skipCount++;
           markCard(nextCard, false, '拦截:' + detailSkip);
