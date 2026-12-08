@@ -296,6 +296,14 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
         batchBtn.textContent = '正在停止...';
         return;
       }
+      var mustKws = kwInput.value.split(/[,，\s、\/]+/).map(function(s) { return s.trim(); }).filter(Boolean);
+      if (mustKws.length === 0) {
+        batchStatus.textContent = '请先填标题必含词再投递！';
+        kwInput.style.borderColor = '#ef4444';
+        kwInput.focus();
+        setTimeout(function() { kwInput.style.borderColor = ''; }, 3000);
+        return;
+      }
       running = true;
       stopFlag = false;
       batchBtn.className = 'bh-mp-btn danger';

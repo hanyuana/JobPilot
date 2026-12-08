@@ -16,8 +16,11 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
   window.__BH_NATIVE_BOSS_ENGINE__ = true;
 
   var OUTSOURCE_RE = /软通动力|中软国际|法本|博彦|文思海辉|东软|润和软件|诚迈科技|德科|科锐|锐仕方达|中科创达|微创软件|纬创软件|汉得信息|神州信息|神州数码|宇信科技|高伟达|中科软|佰钧成|亿达|柯莱特|华路时代|易思博|科蓝|长亮科技|信雅达|南天信息|FESCO|外企德科|万宝盛华|任仕达|中智|人力派遣|劳务派遣|外包|驻场|派驻|外派|华为OD|某大型|某知名|某互联网|free岗|freelance|兼职|短期|外聘|\d+\s*个月/i;
-  var TECH_EXPECT_RE = /前端|后端|开发|工程师|架构|全栈|java|python|golang|\bgo\b|rust|c\+\+|android|ios|算法|测试|运维|数据|vue|react|web/i;
-  var NON_TECH_TITLE_RE = /原画|主美|美术|平面设计|插画|3d建模|动画师|视频剪辑|商务拓展|销售|电销|客服|行政|财务|会计|出纳|人事|招聘专员|法务|主播|酒店|餐饮|地产|置业顾问|保险|催收/i;
+  var FRONTEND_EXPECT_RE = /前端|web|h5|vue|react|angular|javascript|typescript|小程序|uniapp/i;
+  var TECH_EXPECT_RE = /前端|后端|开发|工程师|架构|全栈|软件|研发|程序员|java|python|golang|\bgo\b|rust|c\+\+|c#|php|android|ios|flutter|算法|大模型|ai|测试|qa|运维|devops|dba|数据|安全|vue|react|web|node/i;
+  var SOFT_WHITELIST_RE = /前端|后端|全栈|开发|研发|架构|程序员|软件|web|h5|vue|react|angular|node|typescript|javascript|小程序|uniapp|flutter|java|python|golang|\bgo\b|rust|c\+\+|c#|php|android|ios|算法|大模型|测试|qa|运维|devops|dba|数据开发|数据分析|网络安全|信息安全/i;
+  var FRONTEND_WHITELIST_RE = /前端|web|h5|vue|react|angular|node|typescript|javascript|小程序|uniapp|flutter|跨端|全栈|ui开发/i;
+  var NON_TECH_TITLE_RE = /汽车|汽修|美容|美发|美甲|纹绣|洗车|贴膜|打蜡|钣金|喷漆|机修|修理|维修工|司机|货车|代驾|外卖|快递|骑手|保安|保洁|阿姨|月嫂|育儿嫂|护工|厨师|切配|洗碗|服务员|迎宾|收银|店员|导购|理货|仓管|搬运|装卸|普工|操作工|流水线|焊工|电工|木工|水电|泥瓦|装修|施工|监理|造价|土建|暖通|消防|机械|模具|数控|cnc|plc|地产|房产|中介|置业|经纪人|保险|贷款|催收|电销|网销|地推|招商|加盟|商务拓展|销售|客服|话务|主播|带货|助播|模特|礼仪|演艺|按摩|足疗|推拿|理疗|养生|教练|健身|瑜伽|舞蹈|老师|教师|助教|教务|招生|课程顾问|原画|主美|美术|平面设计|美工|插画|3d建模|动画师|视频剪辑|摄影|摄像|后期|文案|编辑|新媒体|行政|前台|文员|助理|秘书|财务|会计|出纳|审计|税务|人事|招聘专员|法务|律师|酒店|餐饮|民宿|旅游|医疗|护士|医生|药师|宠物|养殖|农业/i;
 
   var CFG_KEY = '__BH_NATIVE_BOSS_CFG_V1__';
   var RESUME_KEY = '__BH_NATIVE_BASE_RESUME_V1__';
@@ -122,8 +125,34 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
   }
 
   function detectCurrentExpectText() {
-    var el = document.querySelector('.expect-item.active,.c-expect-select .active,.expect-select-filter .current-text');
-    return ((el && el.textContent) || '').trim();
+    var sels = [
+      '.expect-item.active',
+      '.c-expect-select .active',
+      '.expect-select-filter .current-text',
+      '.expect-list .active',
+      '.job-expect-item.active',
+      '.search-input-box input',
+      'input.input[placeholder*="搜索"]'
+    ];
+    for (var i = 0; i < sels.length; i++) {
+      var el = document.querySelector(sels[i]);
+      var val = el ? (el.value || el.textContent || '').trim() : '';
+      if (val && val.length >= 2 && val.length <= 40) return val;
+    }
+    try {
+      var q = new URLSearchParams(location.search).get('query');
+      if (q && q.trim().length >= 2) return q.trim();
+    } catch (_) {}
+    return '';
+  }
+
+  function extractExpectTokens(expectText) {
+    var cleaned = String(expectText || '')
+      .replace(/不限|推荐|北京|上海|广州|深圳|杭州|成都|武汉|南京|西安|苏州|全国|面议|\d+[-~]\d+k/gi, ' ')
+      .trim();
+    if (!cleaned) return [];
+    var parts = cleaned.split(/[\s\/、,，·\-|()（）]+/).map(function(s) { return s.trim().toLowerCase(); }).filter(function(s) { return s.length >= 2; });
+    return parts;
   }
 
   function detectCaptchaVisible() {
@@ -209,6 +238,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       '<div class="bh-bar">' +
         '<span class="bh-brand"><span class="bh-dot"></span>BossHelper</span>' +
         '<button type="button" id="bh-run-btn" class="bh-btn primary">▶ 开始自动投递</button>' +
+        '<input type="text" id="bh-quick-inc" class="bh-inp" style="width:190px;padding:5px 8px;" placeholder="必填目标词: 如 前端,Vue,React" title="职位标题必须包含此处任一词（逗号分隔），彻底防止误投无关岗位">' +
         '<button type="button" id="bh-pdf-btn" class="bh-btn">📄 定制当前岗位 PDF 简历</button>' +
         '<button type="button" id="bh-cfg-btn" class="bh-btn">⚙ 筛选 / 高德 / AI / 简历</button>' +
         '<span class="bh-stat" id="bh-stat-pill">已投 0 · 跳过 0</span>' +
@@ -299,6 +329,14 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     $('#c-dedup').checked = cfg.dedupCrossPlatform;
     $('#c-autonext').checked = cfg.autoNextPage;
     $('#c-inc').value = cfg.includeKw;
+    $('#bh-quick-inc').value = cfg.includeKw;
+    $('#bh-quick-inc').addEventListener('input', function() {
+      $('#c-inc').value = $('#bh-quick-inc').value;
+      syncCfgFromUi();
+    });
+    $('#c-inc').addEventListener('input', function() {
+      $('#bh-quick-inc').value = $('#c-inc').value;
+    });
     $('#c-exc').value = cfg.excludeKw;
     $('#c-comp').value = cfg.excludeCompany;
     $('#c-sal').value = cfg.minSalaryK;
@@ -427,10 +465,14 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     }
 
     function checkPreFilter(title, company, salary, fullText) {
-      var lowerTitle = title.toLowerCase();
-      var lowerAll = (title + ' ' + company + ' ' + fullText).toLowerCase();
+      var cleanTitle = String(title || '').trim();
+      var lowerTitle = cleanTitle.toLowerCase();
+      var lowerAll = (cleanTitle + ' ' + company + ' ' + fullText).toLowerCase();
 
-      if (cfg.filterOutsource && (OUTSOURCE_RE.test(title) || OUTSOURCE_RE.test(company))) {
+      if (!cleanTitle || cleanTitle.length < 2) {
+        return '标题无效';
+      }
+      if (cfg.filterOutsource && (OUTSOURCE_RE.test(cleanTitle) || OUTSOURCE_RE.test(company))) {
         return '外包/Free岗';
       }
       var customBl = runtimeCfg.customBlacklist || [];
@@ -446,17 +488,37 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           return '已投过(跨平台)';
         }
       }
-      var incList = (cfg.includeKw || '').split(/[,，\s]+/).map(function(s) { return s.trim().toLowerCase(); }).filter(Boolean);
-      if (incList.length > 0 && !incList.some(function(k) { return lowerTitle.indexOf(k) !== -1; })) {
-        return '非目标岗位';
-      }
-      if (cfg.filterCrossDomain && incList.length === 0) {
+
+      // Layer 1: 强制白名单校验（用户填写的标题必含词优先）
+      var incList = (cfg.includeKw || '').split(/[,，\s、\/]+/).map(function(s) { return s.trim().toLowerCase(); }).filter(Boolean);
+      if (incList.length > 0) {
+        if (!incList.some(function(k) { return lowerTitle.indexOf(k) !== -1; })) {
+          return '不含目标词';
+        }
+      } else if (cfg.filterCrossDomain) {
+        // 未手动填必含词时，强制根据当前求职期望执行正向白名单 + 跨行业黑名单双拦截
         var ex = detectCurrentExpectText();
-        var isTech = !ex || TECH_EXPECT_RE.test(ex);
-        if (isTech && NON_TECH_TITLE_RE.test(title)) {
-          return '跨行业无关';
+        if (FRONTEND_EXPECT_RE.test(ex)) {
+          if (NON_TECH_TITLE_RE.test(cleanTitle) || !FRONTEND_WHITELIST_RE.test(cleanTitle)) {
+            return '非前端岗';
+          }
+        } else if (!ex || TECH_EXPECT_RE.test(ex)) {
+          if (NON_TECH_TITLE_RE.test(cleanTitle) || !SOFT_WHITELIST_RE.test(cleanTitle)) {
+            return '跨行业无关';
+          }
+        } else {
+          var tokens = extractExpectTokens(ex);
+          if (tokens.length > 0 && !tokens.some(function(t) { return lowerTitle.indexOf(t) !== -1; })) {
+            return '与期望不符';
+          }
         }
       }
+
+      // Layer 2: 即便命中泛词（如"工程师"），只要含明确非软件行业词且无明确软件词仍拦截（防汽车美容工程师等）
+      if (cfg.filterCrossDomain && NON_TECH_TITLE_RE.test(cleanTitle) && !SOFT_WHITELIST_RE.test(cleanTitle)) {
+        return '跨行业无关';
+      }
+
       var excList = (cfg.excludeKw || '').split(/[,，\s]+/).map(function(s) { return s.trim().toLowerCase(); }).filter(Boolean);
       if (excList.some(function(k) { return lowerTitle.indexOf(k) !== -1; })) {
         return '标题排除';
@@ -479,10 +541,23 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         return;
       }
       syncCfgFromUi();
+      var incCheck = (cfg.includeKw || '').split(/[,，\s、\/]+/).map(function(s) { return s.trim(); }).filter(Boolean);
+      var detectedExpect = detectCurrentExpectText();
+      if (incCheck.length === 0 && !detectedExpect) {
+        setLog('⚠️ 为防误投，请先在顶部输入目标岗位词（如 前端,Vue,React）！');
+        var qInp = $('#bh-quick-inc');
+        if (qInp) {
+          qInp.style.borderColor = '#ef4444';
+          qInp.focus();
+          setTimeout(function() { qInp.style.borderColor = ''; }, 3000);
+        }
+        return;
+      }
       running = true;
       stopFlag = false;
       runBtn.className = 'bh-btn danger';
       runBtn.textContent = '⏸ 暂停自动投递';
+      setLog(incCheck.length > 0 ? ('已锁定目标词：' + incCheck.join('/')) : ('已按期望保护启动：' + detectedExpect));
 
       var noNewRounds = 0;
       while (!stopFlag) {
@@ -539,6 +614,15 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         }
 
         var detail = getActiveDetailInfo();
+        // Layer 3: 右侧详情页真实标题二次校验，防卡片错位或推荐流误投
+        var realTitle = detail.title || titleText;
+        var detailSkip = checkPreFilter(realTitle, detail.company || compText, salText, fullText + ' ' + detail.desc.slice(0, 300));
+        if (detailSkip) {
+          skipCount++;
+          markCard(nextCard, false, '拦截:' + detailSkip);
+          statPill.textContent = '已投 ' + sentCount + ' · 跳过 ' + skipCount;
+          continue;
+        }
         var chatBtn = document.querySelector('.job-detail-box .op-btn-chat,.job-detail-header .btn-startchat,a.op-btn-chat');
         var chatTxt = ((chatBtn && chatBtn.textContent) || '').trim();
         if (!chatBtn || /继续沟通/.test(chatTxt)) {
