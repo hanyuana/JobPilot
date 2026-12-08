@@ -422,8 +422,15 @@ impl ExtensionBundle {
     return p.startsWith('/web/user') || p.startsWith('/web/passport');
   }}
 
-  // 2c. Collapsible flat card-grid & smart outsource/Free/relevance pre-filter toolbar
-  var OUTSOURCE_RE = /软通动力|中软国际|法本|博彦|文思海辉|东软|润和软件|诚迈科技|德科|科锐|锐仕方达|中科创达|微创软件|纬创软件|汉得信息|神州信息|宇信科技|外包|驻场|外派|人力派遣|某大型|某知名|某互联网|free岗|freelance|兼职|短期|外聘|\d+\s*个月/i;
+  // 2c. Collapsible flat card-grid & smart outsource/Free/cross-domain pre-filter toolbar
+  var OUTSOURCE_RE = /软通动力|中软国际|法本|博彦|文思海辉|东软|润和软件|诚迈科技|德科|科锐|锐仕方达|中科创达|微创软件|纬创软件|汉得信息|神州信息|神州数码|宇信科技|高伟达|中科软|佰钧成|亿达|柯莱特|华路时代|易思博|科蓝|长亮科技|信雅达|南天信息|FESCO|外企德科|万宝盛华|任仕达|中智|人力派遣|劳务派遣|外包|驻场|派驻|外派|华为OD|某大型|某知名|某互联网|free岗|freelance|兼职|短期|外聘|\d+\s*个月/i;
+  var TECH_EXPECT_RE = /前端|后端|开发|工程师|架构|全栈|java|python|golang|\bgo\b|rust|c\+\+|android|ios|算法|测试|运维|数据|vue|react|web/i;
+  var NON_TECH_TITLE_RE = /原画|主美|美术|平面设计|插画|3d建模|动画师|视频剪辑|商务拓展|销售|电销|客服|行政|财务|会计|出纳|人事|招聘专员|法务|主播|酒店|餐饮|地产|置业顾问|保险|催收/i;
+
+  function detectCurrentExpectText() {{
+    var el = document.querySelector('.expect-item.active,.c-expect-select .active,.expect-select-filter .current-text');
+    return ((el && el.textContent) || '').trim();
+  }}
 
   function installCardWallEnhancer() {{
     if (window.__BH_CARD_ENHANCER_INSTALLED__) return;
@@ -459,6 +466,7 @@ impl ExtensionBundle {
 
       var expanded = localStorage.getItem('__BH_CARD_EXPANDED__') === '1';
       var filterOutsource = localStorage.getItem('__BH_FILTER_OUTSOURCE__') !== '0';
+      var filterCrossDomain = localStorage.getItem('__BH_FILTER_CROSS_DOMAIN__') !== '0';
       var includeKw = localStorage.getItem('__BH_INCLUDE_KW__') || '';
 
       if (!expanded) cardWrap.classList.add('bh-collapsed');
@@ -490,6 +498,15 @@ impl ExtensionBundle {
       chkLabel.appendChild(chk);
       chkLabel.appendChild(document.createTextNode('屏蔽外包/Free岗'));
 
+      var crossLabel = document.createElement('label');
+      crossLabel.className = 'bh-rust-check';
+      crossLabel.title = '自动识别当前求职期望，拦截原画/主美/酒店商务/平面设计等明显跨行业岗位';
+      var crossChk = document.createElement('input');
+      crossChk.type = 'checkbox';
+      crossChk.checked = filterCrossDomain;
+      crossLabel.appendChild(crossChk);
+      crossLabel.appendChild(document.createTextNode('防跨行业误投'));
+
       var kwInput = document.createElement('input');
       kwInput.type = 'text';
       kwInput.className = 'bh-rust-input';
@@ -501,6 +518,7 @@ impl ExtensionBundle {
 
       bar.appendChild(toggleBtn);
       bar.appendChild(chkLabel);
+      bar.appendChild(crossLabel);
       bar.appendChild(kwInput);
       bar.appendChild(stat);
       cardWrap.parentNode.insertBefore(bar, cardWrap);
@@ -511,6 +529,8 @@ impl ExtensionBundle {
           .split(/[,，\s]+/)
           .map(function(x) {{ return x.trim().toLowerCase(); }})
           .filter(Boolean);
+        var expectText = detectCurrentExpectText();
+        var isTechExpect = !expectText || TECH_EXPECT_RE.test(expectText);
         var total = cards.length;
         var hidden = 0;
         for (var i = 0; i < cards.length; i++) {{
@@ -520,6 +540,9 @@ impl ExtensionBundle {
           var titleText = ((titleEl && titleEl.textContent) || '').toLowerCase();
           var hide = false;
           if (chk.checked && OUTSOURCE_RE.test(text)) {{
+            hide = true;
+          }}
+          if (!hide && crossChk.checked && isTechExpect && kws.length === 0 && NON_TECH_TITLE_RE.test(titleText)) {{
             hide = true;
           }}
           if (!hide && kws.length > 0) {{
@@ -538,6 +561,10 @@ impl ExtensionBundle {
 
       chk.onchange = function() {{
         localStorage.setItem('__BH_FILTER_OUTSOURCE__', chk.checked ? '1' : '0');
+        applyCardFilter();
+      }};
+      crossChk.onchange = function() {{
+        localStorage.setItem('__BH_FILTER_CROSS_DOMAIN__', crossChk.checked ? '1' : '0');
         applyCardFilter();
       }};
       kwInput.oninput = function() {{
