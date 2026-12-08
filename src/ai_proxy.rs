@@ -341,6 +341,126 @@ pub fn diagnose_ai_models(
     lines.join("\n")
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiQuickAssistRequest {
+    pub request_id: String,
+    pub mode: String,
+    #[serde(default)]
+    pub platform: String,
+    #[serde(default)]
+    pub page_title: String,
+    #[serde(default)]
+    pub jd_text: String,
+}
+
+/// Executes a one-click AI job analysis (`mode = "score"`) or greeting generator (`mode = "greet"`)
+/// for the 5 multi-platform floating helper (Liepin, IGuopin, Yingjiesheng, Zhaopin, 51Job),
+/// reusing the first configured AI model from `local:conf-model` / `sync:conf-model`.
+pub fn execute_ai_quick_assist(
+    storage: &ExtensionStorage,
+    http_client: &BackgroundHttpClient,
+    req: &AiQuickAssistRequest,
+) -> Result<String, String> {
+    let models_val = storage
+        .storage_get("local:conf-model", None)
+        .ok()
+        .filter(|v| v.as_array().map(|a| !a.is_empty()).unwrap_or(false))
+        .or_else(|| storage.storage_get("sync:conf-model", None).ok())
+        .unwrap_or(Value::Array(vec![]));
+
+    let active_model = models_val
+        .as_array()
+        .and_then(|arr| {
+            arr.iter().find(|item| {
+                let d = item.get("data").unwrap_or(&Value::Null);
+                let ok_url = d.get("base_url").and_then(Value::as_str).map(|s| !s.trim().is_empty()).unwrap_or(false);
+                let ok_key = d.get("api_key").and_then(Value::as_str).map(|s| !s.trim().is_empty()).unwrap_or(false);
+                let ok_model = d.get("model").and_then(Value::as_str).map(|s| !s.trim().is_empty()).unwrap_or(false);
+                ok_url && ok_key && ok_model
+            })
+        })
+        .ok_or_else(|| "尚未配置可用 AI 模型，请先在 BOSS 直聘页面配置 API Key。".to_string())?;
+
+    let data = active_model.get("data").unwrap_or(&Value::Null);
+    let base_url = data
+        .get("base_url")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .trim_end_matches('/');
+    let api_key = data
+        .get("api_key")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let model = data
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+
+    let jd_snippet: String = req.jd_text.chars().take(4000).collect();
+    if jd_snippet.trim().is_empty() {
+        return Err("当前页面未提取到足够的岗位文本，请先点开具体职位详情页再试。".to_string());
+    }
+
+    let prompt = if req.mode == "greet" {
+        format!(
+            "你是专业求职沟通助手。请根据以下【{}】岗位信息，写一条自然、真诚、具体的首次打招呼语。\n\
+             要求：60-110 字；称呼对方“您好”；点出岗位方向与核心技能匹配点；表达进一步沟通意愿；不要写“贵司”，不要输出引号或标题。\n\
+             页面标题：{}\n岗位信息：\n{}",
+            req.platform, req.page_title, jd_snippet
+        )
+    } else {
+        format!(
+            "你是资深求职顾问。请快速分析以下【{}】岗位信息，用简洁中文给出：\n\
+             1. 综合建议（推荐投递 / 谨慎 / 不建议，并给 0-100 分）\n\
+             2. 核心技能要求（3-5 点）\n\
+             3. 潜在风险（是否疑似外包/驻场/短期/薪资虚标/加班严重）\n\
+             页面标题：{}\n岗位信息：\n{}",
+            req.platform, req.page_title, jd_snippet
+        )
+    };
+
+    let endpoint = format!("{base_url}/chat/completions");
+    let client = http_client.client_for_url(&endpoint);
+    let payload = json!({
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.3,
+        "stream": false
+    });
+
+    let resp = client
+        .post(&endpoint)
+        .timeout(Duration::from_secs(60))
+        .header("Content-Type", "application/json")
+        .header("Authorization", format!("Bearer {api_key}"))
+        .json(&payload)
+        .send()
+        .map_err(|e| format!("AI 请求失败: {e}"))?;
+
+    let status = resp.status();
+    let body_text = resp.text().unwrap_or_default();
+    if !status.is_success() {
+        let snippet: String = body_text.chars().take(160).collect();
+        return Err(format!("AI 接口返回 HTTP {}: {}", status.as_u16(), snippet));
+    }
+
+    let parsed: Value =
+        serde_json::from_str(&body_text).map_err(|e| format!("解析 AI 返回失败: {e}"))?;
+    let content = parsed["choices"][0]["message"]["content"]
+        .as_str()
+        .unwrap_or("")
+        .trim();
+    let cleaned = strip_think_tags(content);
+    if cleaned.is_empty() {
+        return Err("AI 未返回有效正文".to_string());
+    }
+    Ok(cleaned)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

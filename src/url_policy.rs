@@ -4,10 +4,24 @@ pub const START_URL: &str = "https://www.zhipin.com/web/geek/job-recommend";
 pub const JOBS_URL: &str = "https://www.zhipin.com/web/geek/jobs";
 pub const CHAT_URL: &str = "https://www.zhipin.com/web/geek/chat";
 pub const RESUME_URL: &str = "https://www.zhipin.com/web/geek/resume";
+pub const LIEPIN_URL: &str = "https://www.liepin.com/";
+pub const IGUOPIN_URL: &str = "https://www.iguopin.com/";
+pub const YINGJIESHENG_URL: &str = "https://www.yingjiesheng.com/";
+pub const ZHAOPIN_URL: &str = "https://www.zhaopin.com/";
+pub const JOB51_URL: &str = "https://www.51job.com/";
 pub const PARTITION: &str = "persist-boss-helper";
 pub const AI_PARTITION: &str = "persist-boss-helper-ai";
 
 const BOSS_LOGIN_OAUTH_DOMAINS: &[&str] = &["open.weixin.qq.com", "graph.qq.com"];
+
+const SUPPORTED_JOB_PLATFORM_DOMAINS: &[&str] = &[
+    "zhipin.com",
+    "liepin.com",
+    "iguopin.com",
+    "yingjiesheng.com",
+    "zhaopin.com",
+    "51job.com",
+];
 
 const TRUSTED_AI_DOMAINS: &[&str] = &[
     "volcengine.com",
@@ -17,7 +31,19 @@ const TRUSTED_AI_DOMAINS: &[&str] = &[
     "amap.com",
 ];
 
-const BOSS_DIRECT_DOMAINS: &[&str] = &["zhipin.com", "bosszhipin.com", "zhipin.cn"];
+const BOSS_DIRECT_DOMAINS: &[&str] = &[
+    "zhipin.com",
+    "bosszhipin.com",
+    "zhipin.cn",
+    "liepin.com",
+    "lietou-static.com",
+    "iguopin.com",
+    "yingjiesheng.com",
+    "zhaopin.com",
+    "zhaopin.cn",
+    "51job.com",
+    "51jobcdn.com",
+];
 
 pub const BOSS_PROXY_BYPASS_LIST: &str =
     "*.zhipin.com;zhipin.com;*.bosszhipin.com;bosszhipin.com;*.zhipin.cn;zhipin.cn;<local>";
@@ -112,28 +138,62 @@ pub fn is_trusted_ai_console_url(raw_url: &str) -> bool {
         .any(|domain| domain_matches(host, domain))
 }
 
-/// Checks if a Boss直聘 URL should open in a separate detail preview window rather than
-/// replacing the main auto-delivery page (e.g. job detail, company page, greet settings).
-pub fn is_boss_detail_popup_url(raw_url: &str) -> bool {
-    if !is_boss_url(raw_url) {
-        return false;
-    }
+/// Checks if a URL belongs to any of the 6 supported recruitment platforms over HTTP/HTTPS.
+pub fn is_supported_job_platform_url(raw_url: &str) -> bool {
     let Ok(parsed) = Url::parse(raw_url) else {
         return false;
     };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    SUPPORTED_JOB_PLATFORM_DOMAINS
+        .iter()
+        .any(|domain| domain_matches(host, domain))
+}
+
+/// Checks if a recruitment platform URL should open in a separate detail preview window rather than
+/// replacing the main list/auto-delivery page (e.g. job detail, company page, greet settings).
+pub fn is_boss_detail_popup_url(raw_url: &str) -> bool {
+    let Ok(parsed) = Url::parse(raw_url) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
     let path = parsed.path().to_ascii_lowercase();
-    path.starts_with("/job_detail/")
-        || path.starts_with("/gongsi/")
-        || path.starts_with("/web/geek/notify-set")
+
+    if is_boss_url(raw_url) {
+        return path.starts_with("/job_detail/")
+            || path.starts_with("/gongsi/")
+            || path.starts_with("/web/geek/notify-set");
+    }
+    if domain_matches(host, "liepin.com") {
+        return path.starts_with("/job/") || path.starts_with("/a/") || path.starts_with("/company/");
+    }
+    if domain_matches(host, "zhaopin.com") {
+        return path.contains("jobdetail") || path.ends_with(".htm");
+    }
+    if domain_matches(host, "51job.com") {
+        return path.contains("/job/") || path.ends_with(".html");
+    }
+    if domain_matches(host, "iguopin.com") {
+        return path.contains("/job/detail") || path.contains("/company/");
+    }
+    if domain_matches(host, "yingjiesheng.com") {
+        return path.contains("/job-") || path.ends_with(".html");
+    }
+    false
 }
 
 /// Decides how a popup / `window.open` request from the main window should be handled.
-/// Mirrors `window.webContents.setWindowOpenHandler` in `main.cjs`, while keeping detail
-/// popups in a separate preview window so active auto-delivery workflows are never disrupted.
+/// Keeps detail popups in a separate preview window so active auto-delivery workflows are never disrupted.
 pub fn classify_main_window_open(raw_url: &str) -> WindowOpenDisposition {
     if is_boss_detail_popup_url(raw_url) {
         WindowOpenDisposition::OpenInDetailWindow(raw_url.to_string())
-    } else if is_boss_url(raw_url) {
+    } else if is_supported_job_platform_url(raw_url) {
         WindowOpenDisposition::LoadInMainWindow(raw_url.to_string())
     } else if is_trusted_ai_console_url(raw_url) {
         WindowOpenDisposition::OpenInAiConsole(raw_url.to_string())
@@ -214,6 +274,29 @@ mod tests {
         assert!(!is_trusted_ai_console_url("http://platform.deepseek.com/"));
         assert!(!is_trusted_ai_console_url("https://evil-deepseek.com/"));
         assert!(!is_trusted_ai_console_url("https://example.com/"));
+    }
+
+    #[test]
+    fn test_supported_job_platforms_and_detail_popups() {
+        assert!(is_supported_job_platform_url("https://www.liepin.com/"));
+        assert!(is_supported_job_platform_url("https://www.iguopin.com/job/list"));
+        assert!(is_supported_job_platform_url("https://www.yingjiesheng.com/"));
+        assert!(is_supported_job_platform_url("https://sou.zhaopin.com/?jl=530"));
+        assert!(is_supported_job_platform_url("https://we.51job.com/pc/search"));
+        assert!(!is_supported_job_platform_url("https://example.com/"));
+
+        assert_eq!(
+            classify_main_window_open("https://www.liepin.com/job/19654321.shtml"),
+            WindowOpenDisposition::OpenInDetailWindow(
+                "https://www.liepin.com/job/19654321.shtml".to_string()
+            )
+        );
+        assert_eq!(
+            classify_main_window_open("https://jobs.zhaopin.com/CC123456.htm"),
+            WindowOpenDisposition::OpenInDetailWindow(
+                "https://jobs.zhaopin.com/CC123456.htm".to_string()
+            )
+        );
     }
 
     #[test]

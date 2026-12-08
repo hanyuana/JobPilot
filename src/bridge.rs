@@ -7,8 +7,9 @@ use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::ai_proxy::AiFetchRequest;
+use crate::ai_proxy::{AiFetchRequest, AiQuickAssistRequest};
 use crate::comctx::ComctxMessage;
+use crate::multi_platform::MULTI_PLATFORM_HELPER_JS;
 use crate::pdf::PdfSaveResult;
 
 const EMBEDDED_CONTENT_CSS: &str =
@@ -52,6 +53,9 @@ pub enum IpcRequest {
     /// Transparent CORS-free & system-proxy-aware streaming AI fetch request
     #[serde(rename = "ai:fetch")]
     AiFetch(AiFetchRequest),
+    /// One-click AI job analysis / greeting generation for non-Boss recruitment platforms
+    #[serde(rename = "ai:quick-assist")]
+    AiQuickAssist(AiQuickAssistRequest),
 }
 
 /// Locates an external `resources/extension` directory if present next to the executable or working directory.
@@ -583,7 +587,8 @@ impl ExtensionBundle {
   }} else {{
     mountStylesAndRequestBossJs();
   }}
-}})();"#
+}})();
+{MULTI_PLATFORM_HELPER_JS}"#
         )
     }
 

@@ -6,6 +6,11 @@ pub const MENU_ID_HOME: &str = "bosshelper.home";
 pub const MENU_ID_JOBS: &str = "bosshelper.jobs";
 pub const MENU_ID_CHAT: &str = "bosshelper.chat";
 pub const MENU_ID_RESUME: &str = "bosshelper.resume";
+pub const MENU_ID_PLATFORM_LIEPIN: &str = "bosshelper.platform_liepin";
+pub const MENU_ID_PLATFORM_IGUOPIN: &str = "bosshelper.platform_iguopin";
+pub const MENU_ID_PLATFORM_YINGJIESHENG: &str = "bosshelper.platform_yingjiesheng";
+pub const MENU_ID_PLATFORM_ZHAOPIN: &str = "bosshelper.platform_zhaopin";
+pub const MENU_ID_PLATFORM_51JOB: &str = "bosshelper.platform_51job";
 pub const MENU_ID_RELOAD: &str = "bosshelper.reload";
 pub const MENU_ID_FORCE_RELOAD: &str = "bosshelper.force_reload";
 pub const MENU_ID_DEVTOOLS: &str = "bosshelper.devtools";
@@ -32,6 +37,11 @@ pub enum AppMenuAction {
     NavigateJobs,
     NavigateChat,
     NavigateResume,
+    SwitchLiepin,
+    SwitchIGuopin,
+    SwitchYingjiesheng,
+    SwitchZhaopin,
+    Switch51Job,
     Reload,
     ForceReload,
     ToggleDevTools,
@@ -60,6 +70,11 @@ impl AppMenuAction {
             MENU_ID_JOBS => Some(Self::NavigateJobs),
             MENU_ID_CHAT => Some(Self::NavigateChat),
             MENU_ID_RESUME => Some(Self::NavigateResume),
+            MENU_ID_PLATFORM_LIEPIN => Some(Self::SwitchLiepin),
+            MENU_ID_PLATFORM_IGUOPIN => Some(Self::SwitchIGuopin),
+            MENU_ID_PLATFORM_YINGJIESHENG => Some(Self::SwitchYingjiesheng),
+            MENU_ID_PLATFORM_ZHAOPIN => Some(Self::SwitchZhaopin),
+            MENU_ID_PLATFORM_51JOB => Some(Self::Switch51Job),
             MENU_ID_RELOAD => Some(Self::Reload),
             MENU_ID_FORCE_RELOAD => Some(Self::ForceReload),
             MENU_ID_DEVTOOLS => Some(Self::ToggleDevTools),
@@ -165,7 +180,30 @@ pub fn build_application_menu() -> Result<Menu> {
         &item_quit,
     ])?;
 
-    // 2. 快捷导航 menu
+    // 2. 招聘平台切换 menu
+    let platform_submenu = Submenu::new("平台", true);
+    let plat_boss = MenuItem::with_id(MENU_ID_HOME, "BOSS 直聘（完整自动化）", true, None);
+    let plat_liepin = MenuItem::with_id(MENU_ID_PLATFORM_LIEPIN, "猎聘 (liepin.com)", true, None);
+    let plat_iguopin = MenuItem::with_id(MENU_ID_PLATFORM_IGUOPIN, "国聘 (iguopin.com)", true, None);
+    let plat_yjs = MenuItem::with_id(
+        MENU_ID_PLATFORM_YINGJIESHENG,
+        "应届生求职网 (yingjiesheng.com)",
+        true,
+        None,
+    );
+    let plat_zhaopin = MenuItem::with_id(MENU_ID_PLATFORM_ZHAOPIN, "智联招聘 (zhaopin.com)", true, None);
+    let plat_51job = MenuItem::with_id(MENU_ID_PLATFORM_51JOB, "前程无忧 (51job.com)", true, None);
+    platform_submenu.append_items(&[
+        &plat_boss,
+        &PredefinedMenuItem::separator(),
+        &plat_liepin,
+        &plat_iguopin,
+        &plat_yjs,
+        &plat_zhaopin,
+        &plat_51job,
+    ])?;
+
+    // 3. 快捷导航 menu
     let nav_submenu = Submenu::new("导航", true);
     let nav_recommend = MenuItem::with_id(MENU_ID_HOME, "推荐职位", true, None);
     let nav_jobs = MenuItem::with_id(MENU_ID_JOBS, "搜索职位", true, None);
@@ -247,6 +285,7 @@ pub fn build_application_menu() -> Result<Menu> {
 
     menu.append_items(&[
         &boss_submenu,
+        &platform_submenu,
         &nav_submenu,
         &data_submenu,
         &ai_submenu,

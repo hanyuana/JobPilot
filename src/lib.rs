@@ -9,6 +9,7 @@ pub mod image_store;
 pub mod installer;
 pub mod logger;
 pub mod menu;
+pub mod multi_platform;
 pub mod notify;
 pub mod pdf;
 pub mod proxy;

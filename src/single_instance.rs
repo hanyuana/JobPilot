@@ -51,14 +51,28 @@ impl Drop for SingleInstanceLock {
 #[cfg(windows)]
 pub fn focus_existing_boss_helper_window() -> bool {
     unsafe {
+        use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            BringWindowToTop, FindWindowW, IsIconic, SetForegroundWindow, SetWindowPos, ShowWindow,
-            HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE,
-            SW_SHOW,
+            BringWindowToTop, EnumWindows, GetWindowTextW, IsIconic, SetForegroundWindow,
+            SetWindowPos, ShowWindow, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE,
+            SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW,
         };
 
-        let title: Vec<u16> = "BossHelper\0".encode_utf16().collect();
-        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+        unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let mut buf = [0u16; 128];
+            let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+            if len > 0 {
+                let title = String::from_utf16_lossy(&buf[..len as usize]);
+                if title == "BossHelper" || title.starts_with("BossHelper - ") {
+                    *(lparam as *mut HWND) = hwnd;
+                    return 0;
+                }
+            }
+            1
+        }
+
+        let mut hwnd: HWND = std::ptr::null_mut();
+        EnumWindows(Some(enum_proc), (&mut hwnd as *mut HWND) as LPARAM);
         if hwnd.is_null() {
             return false;
         }

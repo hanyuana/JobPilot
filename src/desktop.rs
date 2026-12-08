@@ -17,7 +17,7 @@ use tao::platform::windows::WindowExtWindows;
 #[cfg(target_os = "windows")]
 use wry::WebViewBuilderExtWindows;
 
-use crate::ai_proxy::{diagnose_ai_models, execute_streaming_ai_fetch};
+use crate::ai_proxy::{diagnose_ai_models, execute_ai_quick_assist, execute_streaming_ai_fetch};
 use crate::backup::{
     default_app_data_dir, default_backup_filename, export_backup_zip, restore_backup_zip,
 };
@@ -34,14 +34,16 @@ use crate::image_store::ImageStore;
 use crate::installer::{create_desktop_shortcut_for_current_exe, export_editable_extension_dir};
 use crate::logger::RuntimeLogger;
 use crate::menu::{build_application_menu, build_tray_menu, AppMenuAction};
+use crate::multi_platform::MULTI_PLATFORM_HELPER_JS;
 use crate::notify::{play_alert_beep, send_windows_notification};
 use crate::pdf::{handle_save_pdf_with_picker, render_html_to_pdf_file, PdfSaveRequest};
 use crate::proxy::{build_boss_webview_browser_args, detect_system_proxy};
 use crate::storage::ExtensionStorage;
 use crate::url_policy::{
-    classify_ai_window_open, classify_main_window_open, is_boss_login_oauth_url, is_boss_url,
-    is_trusted_ai_console_url, WindowOpenDisposition, AI_PARTITION, CHAT_URL, JOBS_URL, PARTITION,
-    RESUME_URL, START_URL,
+    classify_ai_window_open, classify_main_window_open, is_boss_login_oauth_url,
+    is_supported_job_platform_url, is_trusted_ai_console_url, WindowOpenDisposition, AI_PARTITION,
+    CHAT_URL, IGUOPIN_URL, JOB51_URL, JOBS_URL, LIEPIN_URL, PARTITION, RESUME_URL, START_URL,
+    YINGJIESHENG_URL, ZHAOPIN_URL,
 };
 use crate::window_state::WindowState;
 
@@ -49,6 +51,8 @@ use crate::window_state::WindowState;
 pub enum UserEvent {
     /// Evaluate JavaScript in the main WebView
     EvaluateMainJs(String),
+    /// Evaluate JavaScript in the detail preview WebView
+    EvaluateDetailJs(String),
     /// Evaluate `boss.js` in the main WebView when a Boss直聘 page finishes DOM init
     InjectBossJs,
     /// Navigate main WebView to a URL
@@ -218,6 +222,7 @@ pub fn run_desktop_app() -> Result<()> {
     let ipc_proxy = proxy.clone();
     let ipc_provider = Arc::clone(&comctx_provider);
     let ipc_logger = logger.clone();
+    let ipc_storage = storage.clone();
 
     let nav_proxy = proxy.clone();
     let popup_proxy = proxy.clone();
@@ -310,12 +315,31 @@ pub fn run_desktop_app() -> Result<()> {
                         });
                     });
                 }
+                IpcRequest::AiQuickAssist(req) => {
+                    let st = ipc_storage.clone();
+                    let client = ipc_http_client.clone();
+                    let proxy_clone = ipc_proxy.clone();
+                    thread::spawn(move || {
+                        let req_id_json = serde_json::to_string(&req.request_id)
+                            .unwrap_or_else(|_| "\"\"".to_string());
+                        let (ok, text) = match execute_ai_quick_assist(&st, &client, &req) {
+                            Ok(reply) => (true, reply),
+                            Err(err) => (false, err),
+                        };
+                        let text_json =
+                            serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".to_string());
+                        let js = format!(
+                            "window.__BOSS_HELPER_MULTI_AI_RESULT__ && window.__BOSS_HELPER_MULTI_AI_RESULT__({req_id_json}, {ok}, {text_json});"
+                        );
+                        let _ = proxy_clone.send_event(UserEvent::EvaluateMainJs(js));
+                    });
+                }
             }
         })
         .with_navigation_handler(move |url: String| {
             if url == "about:blank"
                 || url.starts_with("data:")
-                || is_boss_url(&url)
+                || is_supported_job_platform_url(&url)
                 || is_boss_login_oauth_url(&url)
             {
                 true
@@ -409,6 +433,11 @@ pub fn run_desktop_app() -> Result<()> {
                 UserEvent::EvaluateMainJs(script) => {
                     let _ = main_webview.evaluate_script(&script);
                 }
+                UserEvent::EvaluateDetailJs(script) => {
+                    if let Some((_, ref detail_wv)) = detail_preview_window {
+                        let _ = detail_wv.evaluate_script(&script);
+                    }
+                }
                 UserEvent::InjectBossJs => {
                     let ext_dir = resolve_extension_dir();
                     let has_external_override = ext_dir.join("boss.js").exists()
@@ -432,7 +461,7 @@ pub fn run_desktop_app() -> Result<()> {
                         return;
                     }
                     let detail_win_res = WindowBuilder::new()
-                        .with_title("BOSS 详情预览")
+                        .with_title("职位详情预览")
                         .with_inner_size(LogicalSize::new(1120.0, 800.0))
                         .with_min_inner_size(LogicalSize::new(800.0, 600.0))
                         .with_window_icon(app_icon.clone())
@@ -442,10 +471,37 @@ pub fn run_desktop_app() -> Result<()> {
                         return;
                     };
                     let detail_popup_proxy = proxy.clone();
+                    let detail_ipc_proxy = proxy.clone();
+                    let detail_ipc_storage = storage.clone();
+                    let detail_ipc_http = diag_http_client.clone();
                     let detail_builder = WebViewBuilder::new_with_web_context(&mut main_web_context)
                         .with_url(&url)
+                        .with_initialization_script(MULTI_PLATFORM_HELPER_JS)
+                        .with_ipc_handler(move |req| {
+                            if let Ok(IpcRequest::AiQuickAssist(ai_req)) =
+                                serde_json::from_str::<IpcRequest>(req.body())
+                            {
+                                let st = detail_ipc_storage.clone();
+                                let client = detail_ipc_http.clone();
+                                let proxy_clone = detail_ipc_proxy.clone();
+                                thread::spawn(move || {
+                                    let req_id_json = serde_json::to_string(&ai_req.request_id)
+                                        .unwrap_or_else(|_| "\"\"".to_string());
+                                    let (ok, text) = match execute_ai_quick_assist(&st, &client, &ai_req) {
+                                        Ok(reply) => (true, reply),
+                                        Err(err) => (false, err),
+                                    };
+                                    let text_json = serde_json::to_string(&text)
+                                        .unwrap_or_else(|_| "\"\"".to_string());
+                                    let js = format!(
+                                        "window.__BOSS_HELPER_MULTI_AI_RESULT__ && window.__BOSS_HELPER_MULTI_AI_RESULT__({req_id_json}, {ok}, {text_json});"
+                                    );
+                                    let _ = proxy_clone.send_event(UserEvent::EvaluateDetailJs(js));
+                                });
+                            }
+                        })
                         .with_new_window_req_handler(move |next_url: String, _features| {
-                            if is_boss_url(&next_url) {
+                            if is_supported_job_platform_url(&next_url) {
                                 let _ = detail_popup_proxy
                                     .send_event(UserEvent::OpenDetailWindow(next_url));
                             } else {
@@ -531,19 +587,48 @@ pub fn run_desktop_app() -> Result<()> {
                 UserEvent::MenuAction(action) => match action {
                     AppMenuAction::NavigateHome => {
                         restore_and_focus_window(&main_window);
+                        main_window.set_title("BossHelper");
                         let _ = main_webview.load_url(START_URL);
                     }
                     AppMenuAction::NavigateJobs => {
                         restore_and_focus_window(&main_window);
+                        main_window.set_title("BossHelper");
                         let _ = main_webview.load_url(JOBS_URL);
                     }
                     AppMenuAction::NavigateChat => {
                         restore_and_focus_window(&main_window);
+                        main_window.set_title("BossHelper");
                         let _ = main_webview.load_url(CHAT_URL);
                     }
                     AppMenuAction::NavigateResume => {
                         restore_and_focus_window(&main_window);
+                        main_window.set_title("BossHelper");
                         let _ = main_webview.load_url(RESUME_URL);
+                    }
+                    AppMenuAction::SwitchLiepin => {
+                        restore_and_focus_window(&main_window);
+                        main_window.set_title("BossHelper - 猎聘");
+                        let _ = main_webview.load_url(LIEPIN_URL);
+                    }
+                    AppMenuAction::SwitchIGuopin => {
+                        restore_and_focus_window(&main_window);
+                        main_window.set_title("BossHelper - 国聘");
+                        let _ = main_webview.load_url(IGUOPIN_URL);
+                    }
+                    AppMenuAction::SwitchYingjiesheng => {
+                        restore_and_focus_window(&main_window);
+                        main_window.set_title("BossHelper - 应届生求职网");
+                        let _ = main_webview.load_url(YINGJIESHENG_URL);
+                    }
+                    AppMenuAction::SwitchZhaopin => {
+                        restore_and_focus_window(&main_window);
+                        main_window.set_title("BossHelper - 智联招聘");
+                        let _ = main_webview.load_url(ZHAOPIN_URL);
+                    }
+                    AppMenuAction::Switch51Job => {
+                        restore_and_focus_window(&main_window);
+                        main_window.set_title("BossHelper - 前程无忧 51Job");
+                        let _ = main_webview.load_url(JOB51_URL);
                     }
                     AppMenuAction::Reload => {
                         let _ = main_webview.evaluate_script("location.reload();");
