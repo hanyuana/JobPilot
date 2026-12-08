@@ -56,6 +56,15 @@ pub enum IpcRequest {
     /// One-click AI job analysis / greeting generation for non-Boss recruitment platforms
     #[serde(rename = "ai:quick-assist")]
     AiQuickAssist(AiQuickAssistRequest),
+    /// Records a successful delivery from any platform into the cross-platform ledger
+    #[serde(rename = "delivery:record")]
+    DeliveryRecord {
+        platform: String,
+        #[serde(default)]
+        company: String,
+        #[serde(rename = "jobTitle", default)]
+        job_title: String,
+    },
 }
 
 /// Locates an external `resources/extension` directory if present next to the executable or working directory.
@@ -432,6 +441,14 @@ impl ExtensionBundle {
     return ((el && el.textContent) || '').trim();
   }}
 
+  window.__BH_SYNC_RUNTIME_CONFIG__ = function(cfg) {{
+    if (!cfg) return;
+    if (Array.isArray(cfg.customBlacklist)) {{
+      localStorage.setItem('__BH_CUSTOM_BLACKLIST__', JSON.stringify(cfg.customBlacklist));
+    }}
+    if (typeof window.__BH_BOSS_REAPPLY__ === 'function') window.__BH_BOSS_REAPPLY__();
+  }};
+
   function installCardWallEnhancer() {{
     if (window.__BH_CARD_ENHANCER_INSTALLED__) return;
     window.__BH_CARD_ENHANCER_INSTALLED__ = true;
@@ -531,15 +548,21 @@ impl ExtensionBundle {
           .filter(Boolean);
         var expectText = detectCurrentExpectText();
         var isTechExpect = !expectText || TECH_EXPECT_RE.test(expectText);
+        var customBl = [];
+        try {{ customBl = JSON.parse(localStorage.getItem('__BH_CUSTOM_BLACKLIST__') || '[]'); }} catch (_) {{}}
         var total = cards.length;
         var hidden = 0;
         for (var i = 0; i < cards.length; i++) {{
           var card = cards[i];
           var text = card.textContent || '';
+          var lowerText = text.toLowerCase();
           var titleEl = card.querySelector('.card-title');
           var titleText = ((titleEl && titleEl.textContent) || '').toLowerCase();
           var hide = false;
           if (chk.checked && OUTSOURCE_RE.test(text)) {{
+            hide = true;
+          }}
+          if (!hide && Array.isArray(customBl) && customBl.length > 0 && customBl.some(function(b) {{ return b && lowerText.indexOf(String(b).toLowerCase()) !== -1; }})) {{
             hide = true;
           }}
           if (!hide && crossChk.checked && isTechExpect && kws.length === 0 && NON_TECH_TITLE_RE.test(titleText)) {{
@@ -555,9 +578,23 @@ impl ExtensionBundle {
           }} else {{
             card.classList.remove('bh-filtered-out');
           }}
+          // Auto-report newly delivered Boss jobs into the unified cross-platform ledger
+          var statusEl = card.querySelector('.card-status');
+          if (statusEl && /投递成功/.test(statusEl.textContent || '') && card.dataset.bhLedgerReported !== '1') {{
+            card.dataset.bhLedgerReported = '1';
+            var brandEl = card.querySelector('.card-footer,.brand-name,[class*="company"]');
+            var brandTxt = ((brandEl && brandEl.textContent) || '').split(/\s+/)[0] || '';
+            postIpc({{
+              kind: 'delivery:record',
+              platform: 'BOSS 直聘',
+              company: brandTxt.slice(0, 48),
+              jobTitle: ((titleEl && titleEl.textContent) || '').trim().slice(0, 48)
+            }});
+          }}
         }}
         stat.textContent = '岗位预览：显示 ' + (total - hidden) + ' / ' + total + (hidden > 0 ? '（已预筛 ' + hidden + '）' : '');
       }}
+      window.__BH_BOSS_REAPPLY__ = applyCardFilter;
 
       chk.onchange = function() {{
         localStorage.setItem('__BH_FILTER_OUTSOURCE__', chk.checked ? '1' : '0');

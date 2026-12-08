@@ -17,16 +17,18 @@ pub enum PlatformTab {
     Yingjiesheng,
     Zhaopin,
     Job51,
+    Dashboard,
 }
 
 impl PlatformTab {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Boss,
         Self::Liepin,
         Self::IGuopin,
         Self::Yingjiesheng,
         Self::Zhaopin,
         Self::Job51,
+        Self::Dashboard,
     ];
 
     pub fn id(self) -> &'static str {
@@ -37,6 +39,7 @@ impl PlatformTab {
             Self::Yingjiesheng => "yingjiesheng",
             Self::Zhaopin => "zhaopin",
             Self::Job51 => "job51",
+            Self::Dashboard => "dashboard",
         }
     }
 
@@ -48,6 +51,7 @@ impl PlatformTab {
             "yingjiesheng" => Some(Self::Yingjiesheng),
             "zhaopin" => Some(Self::Zhaopin),
             "job51" => Some(Self::Job51),
+            "dashboard" => Some(Self::Dashboard),
             _ => None,
         }
     }
@@ -60,6 +64,7 @@ impl PlatformTab {
             Self::Yingjiesheng => "应届生",
             Self::Zhaopin => "智联招聘",
             Self::Job51 => "前程无忧",
+            Self::Dashboard => "总览与设置",
         }
     }
 
@@ -71,6 +76,7 @@ impl PlatformTab {
             Self::Yingjiesheng => "BossHelper - 应届生求职网",
             Self::Zhaopin => "BossHelper - 智联招聘",
             Self::Job51 => "BossHelper - 前程无忧 51Job",
+            Self::Dashboard => "BossHelper - 总览与设置",
         }
     }
 
@@ -82,6 +88,7 @@ impl PlatformTab {
             Self::Yingjiesheng => YINGJIESHENG_URL,
             Self::Zhaopin => ZHAOPIN_URL,
             Self::Job51 => JOB51_URL,
+            Self::Dashboard => "about:blank",
         }
     }
 }
@@ -203,6 +210,7 @@ pub const TAB_BAR_HTML: &str = r#"<!DOCTYPE html>
       <button class="tab" data-tab="job51" style="--accent:#f97316"><span class="dot"></span>前程无忧</button>
     </div>
     <div class="right">
+      <button class="tab" data-tab="dashboard" style="--accent:#007aff"><span class="dot"></span>📊 总览与设置</button>
       <div class="pill" title="已打开的平台会在后台保持运行，可同时在多个平台并行投递">
         <span class="pill-dot"></span>
         <span id="alive-text">并行保活: 1 个平台</span>
@@ -230,7 +238,7 @@ pub const TAB_BAR_HTML: &str = r#"<!DOCTYPE html>
         btn.classList.toggle('active', id === activeId);
         btn.classList.toggle('loaded', loadedSet.has(id));
       });
-      var count = loadedSet.size || 1;
+      var count = Array.from(loadedSet).filter(function(id) { return id !== 'dashboard'; }).length || 1;
       document.getElementById('alive-text').textContent = '并行保活: ' + count + ' 个平台';
     };
   </script>
@@ -245,7 +253,7 @@ mod tests {
     fn test_platform_tab_roundtrip() {
         for tab in PlatformTab::ALL {
             assert_eq!(PlatformTab::from_id(tab.id()), Some(tab));
-            assert!(tab.home_url().starts_with("https://"));
+            assert!(!tab.home_url().is_empty());
         }
         assert_eq!(PlatformTab::from_id("unknown"), None);
     }

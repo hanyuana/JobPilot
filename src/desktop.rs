@@ -19,6 +19,7 @@ use tao::platform::windows::WindowExtWindows;
 use wry::WebViewBuilderExtWindows;
 
 use crate::ai_proxy::{diagnose_ai_models, execute_ai_quick_assist, execute_streaming_ai_fetch};
+use crate::app_settings::{AppSettings, DeliveryLedger};
 use crate::backup::{
     default_app_data_dir, default_backup_filename, export_backup_zip, restore_backup_zip,
 };
@@ -27,6 +28,7 @@ use crate::bridge::{
     resolve_extension_dir, ExtensionBundle, IpcRequest, EMBEDDED_ICON_PNG,
 };
 use crate::comctx::ComctxProvider;
+use crate::dashboard::{format_dashboard_render_js, DashboardIpcMessage, DASHBOARD_HTML};
 use crate::dialogs::{
     show_message_box, show_open_backup_dialog, show_save_backup_dialog, show_save_pdf_dialog,
 };
@@ -38,7 +40,8 @@ use crate::menu::{build_application_menu, build_tray_menu, AppMenuAction};
 use crate::multi_platform::MULTI_PLATFORM_HELPER_JS;
 use crate::notify::{play_alert_beep, send_windows_notification};
 use crate::pdf::{handle_save_pdf_with_picker, render_html_to_pdf_file, PdfSaveRequest};
-use crate::proxy::{build_boss_webview_browser_args, detect_system_proxy};
+use crate::power_hotkey::{set_prevent_sleep, spawn_boss_key_listener};
+use crate::proxy::{build_webview_browser_args_for_mode, detect_system_proxy};
 use crate::storage::ExtensionStorage;
 use crate::tabs::{
     content_bounds, format_tab_sync_js, tab_bar_bounds, PlatformTab, TabBarIpcMessage,
@@ -75,6 +78,18 @@ pub enum UserEvent {
     ClearVerificationTopmost,
     /// Native menu action
     MenuAction(AppMenuAction),
+    /// Global Boss Key (Alt+Shift+B) pressed to toggle hide/show
+    ToggleBossKey,
+    /// Records a delivery into the cross-platform ledger and refreshes dedup/dashboard
+    RecordDelivery {
+        platform: String,
+        company: String,
+        job_title: String,
+    },
+    /// Dashboard panel IPC action
+    DashboardAction(DashboardIpcMessage),
+    /// Pushes updated custom blacklist & applied companies to all open platform tabs
+    BroadcastRuntimeConfig,
 }
 
 pub fn load_window_icon() -> Option<Icon> {
@@ -152,13 +167,19 @@ pub fn run_desktop_app() -> Result<()> {
     let logger = RuntimeLogger::default_app_logger();
     logger.log("app-starting", "BossHelper Rust desktop runtime initializing");
 
+    let mut app_settings = AppSettings::load_from(&AppSettings::default_file_path());
+    set_prevent_sleep(app_settings.prevent_sleep);
+    let ledger = DeliveryLedger::default_app_ledger();
+
     let storage = ExtensionStorage::default_app_storage()
         .context("初始化本地存储失败")?;
     let image_store = ImageStore::default_app_store()
         .context("初始化图片缓存库失败")?;
     let http_client = BackgroundHttpClient::new();
+    http_client.set_proxy_mode(app_settings.proxy_mode);
     let ipc_http_client = http_client.clone();
     let diag_http_client = http_client.clone();
+    let settings_http_client = http_client.clone();
     let comctx_provider = Arc::new(
         ComctxProvider::new(storage.clone(), image_store, http_client, logger.clone())
             .with_notify_handler(Arc::new(|payload| {
@@ -177,6 +198,12 @@ pub fn run_desktop_app() -> Result<()> {
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
+
+    // Register global Boss Key (Alt + Shift + B) to toggle window visibility instantly
+    let boss_key_proxy = proxy.clone();
+    spawn_boss_key_listener(move || {
+        let _ = boss_key_proxy.send_event(UserEvent::ToggleBossKey);
+    });
 
     // Forward muda menu events (both menu bar and tray context menu) into tao event loop
     let menu = build_application_menu().context("创建应用菜单失败")?;
@@ -235,13 +262,14 @@ pub fn run_desktop_app() -> Result<()> {
     let nav_proxy = proxy.clone();
     let popup_proxy = proxy.clone();
 
-    // Split-routing: Boss直聘 domains bypass proxy ports (direct), while AI APIs follow system proxy.
+    // Proxy policy driven by saved AppSettings (default Split: job platforms direct, AI via system proxy)
     let system_proxy = detect_system_proxy();
-    let browser_args = build_boss_webview_browser_args(system_proxy.as_ref());
+    let browser_args = build_webview_browser_args_for_mode(app_settings.proxy_mode, system_proxy.as_ref());
     logger.log(
         "proxy-policy",
         &format!(
-            "split-routing (boss=direct, ai=system-proxy) args={browser_args}"
+            "mode={:?} args={browser_args}",
+            app_settings.proxy_mode
         ),
     );
 
@@ -371,6 +399,17 @@ pub fn run_desktop_app() -> Result<()> {
                             "window.__BOSS_HELPER_MULTI_AI_RESULT__ && window.__BOSS_HELPER_MULTI_AI_RESULT__({req_id_json}, {ok}, {text_json});"
                         );
                         let _ = proxy_clone.send_event(UserEvent::EvaluateMainJs(js));
+                    });
+                }
+                IpcRequest::DeliveryRecord {
+                    platform,
+                    company,
+                    job_title,
+                } => {
+                    let _ = ipc_proxy.send_event(UserEvent::RecordDelivery {
+                        platform,
+                        company,
+                        job_title,
                     });
                 }
             }
@@ -509,40 +548,74 @@ pub fn run_desktop_app() -> Result<()> {
                     // Lazily create target platform child WebView so unused platforms cost 0 MB RAM,
                     // while opened platforms stay alive in background for concurrent auto-delivery.
                     if !platform_webviews.contains_key(&target_tab) {
-                        let p_proxy = proxy.clone();
-                        let p_nav_proxy = proxy.clone();
-                        let p_popup_proxy = proxy.clone();
-                        let p_storage = storage.clone();
-                        let p_http = diag_http_client.clone();
+                        if target_tab == PlatformTab::Dashboard {
+                            let dash_proxy = proxy.clone();
+                            let dash_builder = WebViewBuilder::new_with_web_context(&mut main_web_context)
+                                .with_html(DASHBOARD_HTML)
+                                .with_bounds(content_bounds(cur_width, cur_height))
+                                .with_ipc_handler(move |req| {
+                                    if let Ok(msg) = serde_json::from_str::<DashboardIpcMessage>(req.body()) {
+                                        let _ = dash_proxy.send_event(UserEvent::DashboardAction(msg));
+                                    }
+                                });
+                            #[cfg(target_os = "windows")]
+                            let dash_builder = dash_builder.with_additional_browser_args(&browser_args);
+                            if let Ok(wv) = dash_builder.build_as_child(&main_window) {
+                                platform_webviews.insert(PlatformTab::Dashboard, wv);
+                            }
+                        } else {
+                            let p_proxy = proxy.clone();
+                            let p_nav_proxy = proxy.clone();
+                            let p_popup_proxy = proxy.clone();
+                            let p_storage = storage.clone();
+                            let p_http = diag_http_client.clone();
 
-                        let builder = WebViewBuilder::new_with_web_context(&mut main_web_context)
-                            .with_url(target_tab.home_url())
-                            .with_bounds(content_bounds(cur_width, cur_height))
-                            .with_devtools(true)
-                            .with_initialization_script(MULTI_PLATFORM_HELPER_JS)
-                            .with_ipc_handler(move |req| {
-                                if let Ok(IpcRequest::AiQuickAssist(ai_req)) =
-                                    serde_json::from_str::<IpcRequest>(req.body())
-                                {
-                                    let st = p_storage.clone();
-                                    let client = p_http.clone();
-                                    let proxy_clone = p_proxy.clone();
-                                    thread::spawn(move || {
-                                        let req_id_json = serde_json::to_string(&ai_req.request_id)
-                                            .unwrap_or_else(|_| "\"\"".to_string());
-                                        let (ok, text) = match execute_ai_quick_assist(&st, &client, &ai_req) {
-                                            Ok(reply) => (true, reply),
-                                            Err(err) => (false, err),
-                                        };
-                                        let text_json = serde_json::to_string(&text)
-                                            .unwrap_or_else(|_| "\"\"".to_string());
-                                        let js = format!(
-                                            "window.__BOSS_HELPER_MULTI_AI_RESULT__ && window.__BOSS_HELPER_MULTI_AI_RESULT__({req_id_json}, {ok}, {text_json});"
-                                        );
-                                        let _ = proxy_clone.send_event(UserEvent::EvaluatePlatformJs(target_tab, js));
-                                    });
-                                }
-                            })
+                            let builder = WebViewBuilder::new_with_web_context(&mut main_web_context)
+                                .with_url(target_tab.home_url())
+                                .with_bounds(content_bounds(cur_width, cur_height))
+                                .with_devtools(true)
+                                .with_initialization_script(MULTI_PLATFORM_HELPER_JS)
+                                .with_ipc_handler(move |req| {
+                                    let Ok(ipc_msg) = serde_json::from_str::<IpcRequest>(req.body()) else {
+                                        return;
+                                    };
+                                    match ipc_msg {
+                                        IpcRequest::AiQuickAssist(ai_req) => {
+                                            let st = p_storage.clone();
+                                            let client = p_http.clone();
+                                            let proxy_clone = p_proxy.clone();
+                                            thread::spawn(move || {
+                                                let req_id_json = serde_json::to_string(&ai_req.request_id)
+                                                    .unwrap_or_else(|_| "\"\"".to_string());
+                                                let (ok, text) = match execute_ai_quick_assist(&st, &client, &ai_req) {
+                                                    Ok(reply) => (true, reply),
+                                                    Err(err) => (false, err),
+                                                };
+                                                let text_json = serde_json::to_string(&text)
+                                                    .unwrap_or_else(|_| "\"\"".to_string());
+                                                let js = format!(
+                                                    "window.__BOSS_HELPER_MULTI_AI_RESULT__ && window.__BOSS_HELPER_MULTI_AI_RESULT__({req_id_json}, {ok}, {text_json});"
+                                                );
+                                                let _ = proxy_clone.send_event(UserEvent::EvaluatePlatformJs(target_tab, js));
+                                            });
+                                        }
+                                        IpcRequest::DeliveryRecord {
+                                            platform,
+                                            company,
+                                            job_title,
+                                        } => {
+                                            let _ = p_proxy.send_event(UserEvent::RecordDelivery {
+                                                platform,
+                                                company,
+                                                job_title,
+                                            });
+                                        }
+                                        IpcRequest::VerificationRequired { message } => {
+                                            let _ = p_proxy.send_event(UserEvent::FocusVerificationWindow(message));
+                                        }
+                                        _ => {}
+                                    }
+                                })
                             .with_navigation_handler(move |url: String| {
                                 if url == "about:blank"
                                     || url.starts_with("data:")
@@ -581,6 +654,7 @@ pub fn run_desktop_app() -> Result<()> {
                         if let Ok(wv) = builder.build_as_child(&main_window) {
                             platform_webviews.insert(target_tab, wv);
                         }
+                        }
                     }
 
                     let c_rect = content_bounds(cur_width, cur_height);
@@ -598,6 +672,11 @@ pub fn run_desktop_app() -> Result<()> {
                     let loaded: Vec<PlatformTab> = platform_webviews.keys().copied().collect();
                     let sync_js = format_tab_sync_js(active_tab, &loaded);
                     let _ = tab_bar_webview.evaluate_script(&sync_js);
+                    if target_tab == PlatformTab::Dashboard {
+                        let _ = proxy.send_event(UserEvent::DashboardAction(DashboardIpcMessage::Refresh));
+                    } else {
+                        let _ = proxy.send_event(UserEvent::BroadcastRuntimeConfig);
+                    }
                 }
                 UserEvent::InjectBossJs => {
                     let Some(boss_wv) = platform_webviews.get(&PlatformTab::Boss) else {
@@ -614,6 +693,7 @@ pub fn run_desktop_app() -> Result<()> {
                         }
                     }
                     let _ = boss_wv.evaluate_script(&boss_eval_script);
+                    let _ = proxy.send_event(UserEvent::BroadcastRuntimeConfig);
                 }
                 UserEvent::NavigateMain(url) => {
                     if let Some(wv) = platform_webviews.get(&active_tab) {
@@ -919,6 +999,7 @@ pub fn run_desktop_app() -> Result<()> {
                     }
                     AppMenuAction::Quit => {
                         save_current_window_state(&main_window);
+                        set_prevent_sleep(false);
                         let _ = storage.flush();
                         logger.log("app-quit", "menu quit requested");
                         ai_console_window = None;
@@ -952,6 +1033,94 @@ pub fn run_desktop_app() -> Result<()> {
                         }
                     }
                 },
+                UserEvent::ToggleBossKey => {
+                    if main_window.is_visible() && !main_window.is_minimized() {
+                        save_current_window_state(&main_window);
+                        main_window.set_visible(false);
+                    } else {
+                        restore_and_focus_window(&main_window);
+                    }
+                }
+                UserEvent::RecordDelivery {
+                    platform,
+                    company,
+                    job_title,
+                } => {
+                    ledger.record_delivery(&platform, &company, &job_title);
+                    let _ = proxy.send_event(UserEvent::BroadcastRuntimeConfig);
+                    if platform_webviews.contains_key(&PlatformTab::Dashboard) {
+                        let _ = proxy.send_event(UserEvent::DashboardAction(
+                            DashboardIpcMessage::Refresh,
+                        ));
+                    }
+                }
+                UserEvent::DashboardAction(msg) => match msg {
+                    DashboardIpcMessage::Refresh => {
+                        if let Some(dash_wv) = platform_webviews.get(&PlatformTab::Dashboard) {
+                            let detected = detect_system_proxy().map(|c| c.raw_server);
+                            let snap = ledger.snapshot(&app_settings, detected);
+                            let js = format_dashboard_render_js(&snap);
+                            let _ = dash_wv.evaluate_script(&js);
+                        }
+                    }
+                    DashboardIpcMessage::SaveSettings { settings } => {
+                        app_settings = settings;
+                        app_settings.save_to(&AppSettings::default_file_path());
+                        settings_http_client.set_proxy_mode(app_settings.proxy_mode);
+                        set_prevent_sleep(app_settings.prevent_sleep);
+                        logger.log(
+                            "settings-updated",
+                            &format!(
+                                "proxy={:?} prevent_sleep={} daily_limit={} custom_blacklist={}",
+                                app_settings.proxy_mode,
+                                app_settings.prevent_sleep,
+                                app_settings.daily_limit_per_platform,
+                                app_settings.custom_blacklist.len()
+                            ),
+                        );
+                        let _ = proxy.send_event(UserEvent::BroadcastRuntimeConfig);
+                        let _ = proxy.send_event(UserEvent::DashboardAction(
+                            DashboardIpcMessage::Refresh,
+                        ));
+                    }
+                    DashboardIpcMessage::ClearToday => {
+                        ledger.clear_today();
+                        let _ = proxy.send_event(UserEvent::BroadcastRuntimeConfig);
+                        let _ = proxy.send_event(UserEvent::DashboardAction(
+                            DashboardIpcMessage::Refresh,
+                        ));
+                    }
+                    DashboardIpcMessage::SwitchPlatform { tab } => {
+                        if let Some(target) = PlatformTab::from_id(&tab) {
+                            let _ = proxy.send_event(UserEvent::SwitchTab(target));
+                        }
+                    }
+                },
+                UserEvent::BroadcastRuntimeConfig => {
+                    let snap = ledger.snapshot(&app_settings, None);
+                    for (&tab, wv) in &platform_webviews {
+                        if tab == PlatformTab::Dashboard {
+                            continue;
+                        }
+                        let today_count = snap
+                            .today_by_platform
+                            .get(tab.label())
+                            .copied()
+                            .unwrap_or(0);
+                        let payload = serde_json::json!({
+                            "customBlacklist": app_settings.custom_blacklist,
+                            "appliedCompanies": snap.applied_companies,
+                            "dailyLimit": app_settings.daily_limit_per_platform,
+                            "todayCount": today_count
+                        });
+                        if let Ok(json_str) = serde_json::to_string(&payload) {
+                            let js = format!(
+                                "window.__BH_SYNC_RUNTIME_CONFIG__ && window.__BH_SYNC_RUNTIME_CONFIG__({json_str});"
+                            );
+                            let _ = wv.evaluate_script(&js);
+                        }
+                    }
+                }
             },
             _ => {}
         }

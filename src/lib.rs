@@ -1,7 +1,9 @@
 pub mod ai_proxy;
+pub mod app_settings;
 pub mod backup;
 pub mod bridge;
 pub mod comctx;
+pub mod dashboard;
 pub mod desktop;
 pub mod dialogs;
 pub mod http_client;
@@ -12,6 +14,7 @@ pub mod menu;
 pub mod multi_platform;
 pub mod notify;
 pub mod pdf;
+pub mod power_hotkey;
 pub mod proxy;
 pub mod single_instance;
 pub mod storage;

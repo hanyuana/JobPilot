@@ -56,6 +56,66 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
 
   var OUTSOURCE_RE = /软通动力|中软国际|法本|博彦|文思海辉|东软|润和软件|诚迈科技|德科|科锐|锐仕方达|中科创达|微创软件|纬创软件|汉得信息|神州信息|神州数码|宇信科技|高伟达|中科软|佰钧成|亿达|柯莱特|华路时代|易思博|科蓝|长亮科技|信雅达|南天信息|FESCO|外企德科|万宝盛华|任仕达|中智|人力派遣|劳务派遣|外包|驻场|派驻|外派|华为OD|某大型|某知名|某互联网|free岗|freelance|兼职|短期|外聘|\d+\s*个月/i;
 
+  var runtimeCfg = {
+    customBlacklist: [],
+    appliedCompanies: [],
+    dailyLimit: 80,
+    todayCount: 0
+  };
+  var dedupApplied = true;
+  var autoNextPage = true;
+
+  function normCompany(s) {
+    return String(s || '')
+      .replace(/股份有限公司|有限责任公司|有限公司/g, '')
+      .replace(/[()（）\s]/g, '')
+      .toLowerCase();
+  }
+
+  function detectCaptchaVisible() {
+    var selectors = '.geetest_panel,.geetest_popup_box,.nc_wrapper,.captcha-box,[class*="captcha"],iframe[src*="captcha"],iframe[src*="geetest"]';
+    var nodes = document.querySelectorAll(selectors);
+    for (var i = 0; i < nodes.length; i++) {
+      var rect = nodes[i].getBoundingClientRect();
+      if (rect.width > 120 && rect.height > 60 && nodes[i].offsetParent !== null) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function findNextPageButton() {
+    var sels = [
+      '.ant-pagination-next:not(.ant-pagination-disabled) button',
+      '.ant-pagination-next:not(.ant-pagination-disabled)',
+      '.btn-next:not([disabled])',
+      '.pager .next:not(.disabled)',
+      'a.next:not(.disabled)',
+      'button[aria-label*="下一页"]:not([disabled])'
+    ];
+    for (var i = 0; i < sels.length; i++) {
+      var el = document.querySelector(sels[i]);
+      if (el && el.offsetParent !== null) return el;
+    }
+    var all = document.querySelectorAll('a,button,[role="button"]');
+    for (var j = 0; j < all.length; j++) {
+      var t = (all[j].textContent || '').trim();
+      if ((t === '下一页' || t === '下页') && !all[j].disabled && !/disabled/i.test(all[j].className) && all[j].offsetParent !== null) {
+        return all[j];
+      }
+    }
+    return null;
+  }
+
+  window.__BH_SYNC_RUNTIME_CONFIG__ = function(cfg) {
+    if (!cfg) return;
+    runtimeCfg.customBlacklist = Array.isArray(cfg.customBlacklist) ? cfg.customBlacklist : [];
+    runtimeCfg.appliedCompanies = Array.isArray(cfg.appliedCompanies) ? cfg.appliedCompanies : [];
+    if (cfg.dailyLimit) runtimeCfg.dailyLimit = Number(cfg.dailyLimit) || 80;
+    if (cfg.todayCount != null) runtimeCfg.todayCount = Number(cfg.todayCount) || 0;
+    if (typeof window.__BH_MP_REAPPLY__ === 'function') window.__BH_MP_REAPPLY__();
+  };
+
   var aiCallbacks = new Map();
   var aiSeq = 0;
 
@@ -96,7 +156,8 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
       '.bh-mp-stat{font-size:12px;color:#64748b;}',
       '.bh-mp-out{max-height:170px;overflow-y:auto;padding:8px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;font-size:12px;line-height:1.5;white-space:pre-wrap;display:none;}',
       '.bh-mp-out.show{display:block;}',
-      '.bh-mp-filtered{display:none!important;}'
+      '.bh-mp-filtered{display:none!important;}',
+      '.bh-mp-dup-badge{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;background:#fef3c7;color:#b45309;font-size:11px;font-weight:600;}'
     ].join('');
     (document.head || document.documentElement).appendChild(style);
 
@@ -113,10 +174,10 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
     panel.innerHTML =
       '<div class="bh-mp-hdr"><span>⚡ BossHelper · ' + platform.name + '</span><button type="button" class="bh-mp-close" title="折叠">✕</button></div>' +
       '<div class="bh-mp-body">' +
-        '<div class="bh-mp-row"><label style="display:flex;align-items:center;gap:4px;cursor:pointer;font-size:12px;"><input id="bh-mp-outsource" type="checkbox"> 屏蔽外包/Free岗</label><span id="bh-mp-stat" class="bh-mp-stat" style="margin-left:auto;"></span></div>' +
+        '<div class="bh-mp-row"><label style="display:flex;align-items:center;gap:4px;cursor:pointer;font-size:12px;"><input id="bh-mp-outsource" type="checkbox"> 屏蔽外包/Free岗</label><label style="display:flex;align-items:center;gap:4px;cursor:pointer;font-size:12px;"><input id="bh-mp-autonext" type="checkbox" checked> 自动翻页</label><span id="bh-mp-stat" class="bh-mp-stat" style="margin-left:auto;"></span></div>' +
         '<div class="bh-mp-row"><input id="bh-mp-kw" class="bh-mp-input" type="text" placeholder="标题必含词(逗号分隔,如 前端,Vue)"></div>' +
         '<div class="bh-mp-row">' +
-          '<button id="bh-mp-batch" type="button" class="bh-mp-btn primary">一键批量投递当前页</button>' +
+          '<button id="bh-mp-batch" type="button" class="bh-mp-btn primary">一键批量投递</button>' +
           '<span id="bh-mp-batch-status" class="bh-mp-stat"></span>' +
         '</div>' +
         '<div class="bh-mp-row">' +
@@ -133,6 +194,7 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
 
     var closeBtn = panel.querySelector('.bh-mp-close');
     var chkOut = panel.querySelector('#bh-mp-outsource');
+    var chkNext = panel.querySelector('#bh-mp-autonext');
     var kwInput = panel.querySelector('#bh-mp-kw');
     var statEl = panel.querySelector('#bh-mp-stat');
     var batchBtn = panel.querySelector('#bh-mp-batch');
@@ -143,7 +205,13 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
     var outBox = panel.querySelector('#bh-mp-out');
 
     chkOut.checked = localStorage.getItem('__BH_FILTER_OUTSOURCE__') !== '0';
+    chkNext.checked = localStorage.getItem('__BH_MP_AUTONEXT__') !== '0';
+    autoNextPage = chkNext.checked;
     kwInput.value = localStorage.getItem('__BH_INCLUDE_KW__') || '';
+    chkNext.onchange = function() {
+      autoNextPage = chkNext.checked;
+      localStorage.setItem('__BH_MP_AUTONEXT__', chkNext.checked ? '1' : '0');
+    };
 
     fab.onclick = function() {
       panel.classList.add('open');
@@ -155,21 +223,36 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
       fab.style.display = 'flex';
     };
 
+    function isCardCrossPlatformDup(fullText) {
+      if (!dedupApplied || !runtimeCfg.appliedCompanies.length) return false;
+      var normText = normCompany(fullText);
+      for (var i = 0; i < runtimeCfg.appliedCompanies.length; i++) {
+        var c = runtimeCfg.appliedCompanies[i];
+        if (c && c.length >= 2 && normText.indexOf(c) !== -1) return true;
+      }
+      return false;
+    }
+
     function applyDomFilter() {
       var cards = document.querySelectorAll(platform.cardSelectors);
       var kws = (kwInput.value || '')
         .split(/[,，\s]+/)
         .map(function(x) { return x.trim().toLowerCase(); })
         .filter(Boolean);
+      var customBl = runtimeCfg.customBlacklist || [];
       var total = cards.length;
       var hidden = 0;
       for (var i = 0; i < cards.length; i++) {
         var card = cards[i];
         var fullText = card.textContent || '';
+        var lowerFull = fullText.toLowerCase();
         var titleNode = card.querySelector(platform.titleSelectors);
         var titleText = ((titleNode && titleNode.textContent) || fullText.slice(0, 120)).toLowerCase();
         var hide = false;
         if (chkOut.checked && OUTSOURCE_RE.test(fullText)) hide = true;
+        if (!hide && customBl.length > 0 && customBl.some(function(b) { return b && lowerFull.indexOf(b.toLowerCase()) !== -1; })) {
+          hide = true;
+        }
         if (!hide && kws.length > 0 && !kws.some(function(k) { return titleText.indexOf(k) !== -1; })) {
           hide = true;
         }
@@ -178,10 +261,22 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
           hidden++;
         } else {
           card.classList.remove('bh-mp-filtered');
+          var isDup = isCardCrossPlatformDup(fullText);
+          card.dataset.bhCrossDup = isDup ? '1' : '0';
+          var existingBadge = card.querySelector('.bh-mp-dup-badge');
+          if (isDup && !existingBadge && titleNode) {
+            var badge = document.createElement('span');
+            badge.className = 'bh-mp-dup-badge';
+            badge.textContent = '✓ 已投过';
+            titleNode.appendChild(badge);
+          } else if (!isDup && existingBadge) {
+            existingBadge.remove();
+          }
         }
       }
       statEl.textContent = total > 0 ? ('显示 ' + (total - hidden) + '/' + total) : '等待职位加载';
     }
+    window.__BH_MP_REAPPLY__ = applyDomFilter;
 
     chkOut.onchange = function() {
       localStorage.setItem('__BH_FILTER_OUTSOURCE__', chkOut.checked ? '1' : '0');
@@ -192,7 +287,7 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
       applyDomFilter();
     };
 
-    // Real-DOM batch apply runner with randomized human-like delay (3-6s)
+    // Real-DOM batch apply runner with auto-pagination, daily cap, captcha auto-pause & cross-platform recording
     var running = false;
     var stopFlag = false;
     batchBtn.onclick = async function() {
@@ -201,46 +296,102 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
         batchBtn.textContent = '正在停止...';
         return;
       }
-      applyDomFilter();
-      var candidates = [];
-      var btns = document.querySelectorAll('button,a,[role="button"]');
-      for (var i = 0; i < btns.length; i++) {
-        var b = btns[i];
-        if (root.contains(b)) continue;
-        if (b.closest('.bh-mp-filtered')) continue;
-        if (b.offsetParent === null) continue;
-        var txt = (b.textContent || '').replace(/\s+/g, '').trim();
-        if (!txt || platform.doneBtnRe.test(txt)) continue;
-        if (platform.applyBtnRe.test(txt)) candidates.push(b);
-      }
-      if (!candidates.length) {
-        batchStatus.textContent = '未找到可投递按钮';
-        return;
-      }
       running = true;
       stopFlag = false;
       batchBtn.className = 'bh-mp-btn danger';
       batchBtn.textContent = '停止批量投递';
-      var clicked = 0;
-      for (var j = 0; j < candidates.length; j++) {
-        if (stopFlag) break;
-        var target = candidates[j];
-        try {
-          target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          await new Promise(function(r) { setTimeout(r, 400); });
-          target.click();
-          clicked++;
-          batchStatus.textContent = '已投递 ' + clicked + '/' + candidates.length;
-        } catch (_) {}
-        if (j + 1 < candidates.length && !stopFlag) {
-          var delay = 3000 + Math.floor(Math.random() * 3000);
-          await new Promise(function(r) { setTimeout(r, delay); });
+      var totalClicked = 0;
+      var pageTurns = 0;
+
+      while (!stopFlag) {
+        if (detectCaptchaVisible()) {
+          postIpc({ kind: 'boss:verification-required', message: platform.name + ' 触发安全验证，已自动暂停批量投递' });
+          batchStatus.textContent = '触发验证码已暂停';
+          break;
         }
+        if (runtimeCfg.todayCount + totalClicked >= runtimeCfg.dailyLimit) {
+          batchStatus.textContent = '已达今日上限 (' + runtimeCfg.dailyLimit + ')';
+          break;
+        }
+
+        applyDomFilter();
+        var candidates = [];
+        var btns = document.querySelectorAll('button,a,[role="button"]');
+        for (var i = 0; i < btns.length; i++) {
+          var b = btns[i];
+          if (root.contains(b)) continue;
+          var card = b.closest(platform.cardSelectors);
+          if (card && (card.classList.contains('bh-mp-filtered') || card.dataset.bhCrossDup === '1')) continue;
+          if (b.offsetParent === null) continue;
+          var txt = (b.textContent || '').replace(/\s+/g, '').trim();
+          if (!txt || platform.doneBtnRe.test(txt)) continue;
+          if (platform.applyBtnRe.test(txt)) candidates.push({ btn: b, card: card });
+        }
+
+        if (!candidates.length) {
+          if (!autoNextPage || pageTurns >= 10) {
+            batchStatus.textContent = totalClicked > 0 ? ('完成（共投 ' + totalClicked + '）') : '未找到可投递按钮';
+            break;
+          }
+          var nextBtn = findNextPageButton();
+          if (!nextBtn) {
+            batchStatus.textContent = '已到最后一页（共投 ' + totalClicked + '）';
+            break;
+          }
+          pageTurns++;
+          batchStatus.textContent = '自动翻第 ' + (pageTurns + 1) + ' 页...';
+          nextBtn.click();
+          await new Promise(function(r) { setTimeout(r, 3200); });
+          continue;
+        }
+
+        for (var j = 0; j < candidates.length; j++) {
+          if (stopFlag) break;
+          if (detectCaptchaVisible()) {
+            postIpc({ kind: 'boss:verification-required', message: platform.name + ' 触发安全验证，已自动暂停批量投递' });
+            stopFlag = true;
+            batchStatus.textContent = '触发验证码已暂停';
+            break;
+          }
+          if (runtimeCfg.todayCount + totalClicked >= runtimeCfg.dailyLimit) {
+            stopFlag = true;
+            batchStatus.textContent = '已达今日上限 (' + runtimeCfg.dailyLimit + ')';
+            break;
+          }
+          var item = candidates[j];
+          try {
+            item.btn.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            await new Promise(function(r) { setTimeout(r, 400); });
+            item.btn.click();
+            totalClicked++;
+            var titleNode = item.card && item.card.querySelector(platform.titleSelectors);
+            var jobTitle = (titleNode && titleNode.textContent || '').replace(/✓\s*已投过/g, '').trim().slice(0, 48);
+            var compNode = item.card && item.card.querySelector('[class*="company"],[class*="brand"],[class*="corp"],a[href*="company"]');
+            var compName = (compNode && compNode.textContent || '').trim().slice(0, 48);
+            postIpc({ kind: 'delivery:record', platform: platform.name, company: compName, jobTitle: jobTitle });
+            batchStatus.textContent = '已投 ' + totalClicked + '（今日 ' + (runtimeCfg.todayCount + totalClicked) + '/' + runtimeCfg.dailyLimit + '）';
+          } catch (_) {}
+          if (j + 1 < candidates.length && !stopFlag) {
+            var delay = 3000 + Math.floor(Math.random() * 3000);
+            await new Promise(function(r) { setTimeout(r, delay); });
+          }
+        }
+
+        if (stopFlag || !autoNextPage || pageTurns >= 10) break;
+        var nextBtnAfter = findNextPageButton();
+        if (!nextBtnAfter) break;
+        pageTurns++;
+        batchStatus.textContent = '本页完成，自动翻第 ' + (pageTurns + 1) + ' 页...';
+        nextBtnAfter.click();
+        await new Promise(function(r) { setTimeout(r, 3500); });
       }
+
       running = false;
       batchBtn.className = 'bh-mp-btn primary';
-      batchBtn.textContent = '一键批量投递当前页';
-      batchStatus.textContent = stopFlag ? ('已暂停（已投 ' + clicked + '）') : ('本页完成（共 ' + clicked + '）');
+      batchBtn.textContent = '一键批量投递';
+      if (!batchStatus.textContent) {
+        batchStatus.textContent = '完成（共投 ' + totalClicked + '）';
+      }
     };
 
     function runAi(mode) {

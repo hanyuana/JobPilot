@@ -3,13 +3,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, Result};
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use reqwest::blocking::Client;
 use reqwest::{Method, Proxy};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::Url;
 
+use crate::app_settings::ProxyMode;
 use crate::proxy::{detect_system_proxy, SystemProxyConfig};
 use crate::url_policy::is_boss_direct_url;
 
@@ -86,6 +87,7 @@ fn build_proxied_client(cfg: &SystemProxyConfig) -> Result<Client> {
 #[derive(Clone, Debug)]
 pub struct BackgroundHttpClient {
     direct_client: Client,
+    proxy_mode: Arc<RwLock<ProxyMode>>,
     cached_proxy_client: Arc<Mutex<Option<(SystemProxyConfig, Client)>>>,
 }
 
@@ -99,15 +101,25 @@ impl BackgroundHttpClient {
     pub fn new() -> Self {
         Self {
             direct_client: build_direct_client(),
+            proxy_mode: Arc::new(RwLock::new(ProxyMode::Split)),
             cached_proxy_client: Arc::new(Mutex::new(None)),
         }
     }
 
-    /// Selects the direct client for Boss/local URLs, or a cached system-proxy client
-    /// for AI API URLs when a system proxy is enabled.
+    pub fn set_proxy_mode(&self, mode: ProxyMode) {
+        *self.proxy_mode.write() = mode;
+    }
+
+    /// Selects the direct client or system-proxy client according to current `ProxyMode`.
     pub fn client_for_url(&self, url: &str) -> Client {
-        if is_boss_direct_url(url) || is_local_url(url) {
+        if is_local_url(url) {
             return self.direct_client.clone();
+        }
+        let mode = *self.proxy_mode.read();
+        match mode {
+            ProxyMode::Direct => return self.direct_client.clone(),
+            ProxyMode::Split if is_boss_direct_url(url) => return self.direct_client.clone(),
+            _ => {}
         }
 
         let Some(proxy_cfg) = detect_system_proxy() else {

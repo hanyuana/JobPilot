@@ -1,3 +1,5 @@
+use crate::app_settings::ProxyMode;
+
 /// Default WebView2 flags passed by `wry` plus memory-footprint controls matching Electron's
 /// `main.cjs` (`BackForwardCache,SpareRendererForSitePerProcess` disabled).
 const WRY_DEFAULT_BROWSER_ARGS: &str =
@@ -213,13 +215,24 @@ pub fn detect_system_proxy() -> Option<SystemProxyConfig> {
 }
 
 /// Builds WebView2 additional browser arguments for the BossHelper main window.
-/// Always passes `--no-proxy-server` so Boss直聘 pages AND all third-party captcha/login
-/// widgets (Aliyun/Geetest/WeChat QR/CDN) bypass system proxy ports and connect 100% directly.
-/// Also disables background timer throttling so minimized/tray auto-delivery stays full speed.
-pub fn build_boss_webview_browser_args(_system_proxy: Option<&SystemProxyConfig>) -> String {
-    format!(
-        "{WRY_DEFAULT_BROWSER_ARGS} --no-proxy-server --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows"
-    )
+/// Always passes `--no-proxy-server` in Split/Direct mode, or omits it in SystemProxy mode.
+pub fn build_webview_browser_args_for_mode(
+    mode: ProxyMode,
+    _system_proxy: Option<&SystemProxyConfig>,
+) -> String {
+    let common_bg = "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
+    match mode {
+        ProxyMode::Split | ProxyMode::Direct => {
+            format!("{WRY_DEFAULT_BROWSER_ARGS} --no-proxy-server {common_bg}")
+        }
+        ProxyMode::SystemProxy => {
+            format!("{WRY_DEFAULT_BROWSER_ARGS} {common_bg}")
+        }
+    }
+}
+
+pub fn build_boss_webview_browser_args(system_proxy: Option<&SystemProxyConfig>) -> String {
+    build_webview_browser_args_for_mode(ProxyMode::Split, system_proxy)
 }
 
 #[cfg(test)]
