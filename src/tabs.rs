@@ -1,0 +1,262 @@
+use serde::{Deserialize, Serialize};
+use wry::dpi::{LogicalPosition, LogicalSize};
+use wry::Rect;
+
+use crate::url_policy::{
+    IGUOPIN_URL, JOB51_URL, LIEPIN_URL, START_URL, YINGJIESHENG_URL, ZHAOPIN_URL,
+};
+
+pub const TAB_BAR_HEIGHT: f64 = 44.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PlatformTab {
+    Boss,
+    Liepin,
+    IGuopin,
+    Yingjiesheng,
+    Zhaopin,
+    Job51,
+}
+
+impl PlatformTab {
+    pub const ALL: [Self; 6] = [
+        Self::Boss,
+        Self::Liepin,
+        Self::IGuopin,
+        Self::Yingjiesheng,
+        Self::Zhaopin,
+        Self::Job51,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Boss => "boss",
+            Self::Liepin => "liepin",
+            Self::IGuopin => "iguopin",
+            Self::Yingjiesheng => "yingjiesheng",
+            Self::Zhaopin => "zhaopin",
+            Self::Job51 => "job51",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "boss" => Some(Self::Boss),
+            "liepin" => Some(Self::Liepin),
+            "iguopin" => Some(Self::IGuopin),
+            "yingjiesheng" => Some(Self::Yingjiesheng),
+            "zhaopin" => Some(Self::Zhaopin),
+            "job51" => Some(Self::Job51),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Boss => "BOSS 直聘",
+            Self::Liepin => "猎聘",
+            Self::IGuopin => "国聘",
+            Self::Yingjiesheng => "应届生",
+            Self::Zhaopin => "智联招聘",
+            Self::Job51 => "前程无忧",
+        }
+    }
+
+    pub fn window_title(self) -> &'static str {
+        match self {
+            Self::Boss => "BossHelper",
+            Self::Liepin => "BossHelper - 猎聘",
+            Self::IGuopin => "BossHelper - 国聘",
+            Self::Yingjiesheng => "BossHelper - 应届生求职网",
+            Self::Zhaopin => "BossHelper - 智联招聘",
+            Self::Job51 => "BossHelper - 前程无忧 51Job",
+        }
+    }
+
+    pub fn home_url(self) -> &'static str {
+        match self {
+            Self::Boss => START_URL,
+            Self::Liepin => LIEPIN_URL,
+            Self::IGuopin => IGUOPIN_URL,
+            Self::Yingjiesheng => YINGJIESHENG_URL,
+            Self::Zhaopin => ZHAOPIN_URL,
+            Self::Job51 => JOB51_URL,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "action", rename_all = "lowercase")]
+pub enum TabBarIpcMessage {
+    Switch { tab: String },
+    Reload,
+}
+
+pub fn tab_bar_bounds(logical_width: f64) -> Rect {
+    Rect {
+        position: LogicalPosition::new(0.0, 0.0).into(),
+        size: LogicalSize::new(logical_width.max(320.0), TAB_BAR_HEIGHT).into(),
+    }
+}
+
+pub fn content_bounds(logical_width: f64, logical_height: f64) -> Rect {
+    Rect {
+        position: LogicalPosition::new(0.0, TAB_BAR_HEIGHT).into(),
+        size: LogicalSize::new(
+            logical_width.max(320.0),
+            (logical_height - TAB_BAR_HEIGHT).max(200.0),
+        )
+        .into(),
+    }
+}
+
+/// Generates the JS call to synchronize active & background-alive tabs in the top Tab bar.
+pub fn format_tab_sync_js(active: PlatformTab, loaded_tabs: &[PlatformTab]) -> String {
+    let loaded_ids: Vec<&str> = loaded_tabs.iter().map(|t| t.id()).collect();
+    let loaded_json = serde_json::to_string(&loaded_ids).unwrap_or_else(|_| "[\"boss\"]".to_string());
+    format!(
+        "window.__BH_SYNC_TABS__ && window.__BH_SYNC_TABS__(\"{}\", {loaded_json});",
+        active.id()
+    )
+}
+
+/// Apple HIG / Liquid Glass inspired top Tab Bar HTML for instant multi-platform switching
+/// with concurrent background keep-alive auto-delivery.
+pub const TAB_BAR_HTML: &str = r#"<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+  html, body {
+    width: 100%; height: 44px; overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Microsoft YaHei", sans-serif;
+    background: linear-gradient(180deg, #f8f9fb 0%, #f1f3f6 100%);
+    color: #1d1d1f;
+  }
+  .bar {
+    display: flex; align-items: center; gap: 6px;
+    height: 44px; padding: 0 12px;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+  }
+  .tabs {
+    display: flex; align-items: center; gap: 4px;
+    padding: 3px; border-radius: 10px;
+    background: rgba(0, 0, 0, 0.045);
+  }
+  .tab {
+    position: relative;
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 30px; padding: 0 12px; border: none; border-radius: 7px;
+    background: transparent; color: #515154;
+    font-size: 12.5px; font-weight: 500; letter-spacing: 0.1px;
+    cursor: pointer; transition: all 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .tab:hover { color: #1d1d1f; background: rgba(255, 255, 255, 0.55); }
+  .tab.active {
+    background: #ffffff; color: #1d1d1f; font-weight: 600;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+  }
+  .dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: #c7c7cc; transition: all 180ms ease; flex-shrink: 0;
+  }
+  .tab.loaded .dot {
+    background: var(--accent, #34c759);
+    box-shadow: 0 0 0 2px rgba(52, 199, 89, 0.18);
+  }
+  .tab.active .dot {
+    background: var(--accent, #00bebd);
+    box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--accent, #00bebd) 24%, transparent);
+  }
+  .right {
+    margin-left: auto; display: flex; align-items: center; gap: 8px;
+  }
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    height: 26px; padding: 0 10px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.78);
+    border: 0.5px solid rgba(0, 0, 0, 0.08);
+    font-size: 11.5px; color: #515154;
+  }
+  .pill-dot {
+    width: 6px; height: 6px; border-radius: 50%; background: #34c759;
+  }
+  .icon-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 28px; height: 28px; border-radius: 7px; border: 0.5px solid rgba(0, 0, 0, 0.08);
+    background: rgba(255, 255, 255, 0.85); color: #3a3a3c;
+    font-size: 14px; cursor: pointer; transition: all 150ms ease;
+  }
+  .icon-btn:hover { background: #ffffff; color: #007aff; border-color: rgba(0, 122, 255, 0.3); }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <div class="tabs" id="tabs">
+      <button class="tab active loaded" data-tab="boss" style="--accent:#00bebd"><span class="dot"></span>BOSS 直聘</button>
+      <button class="tab" data-tab="liepin" style="--accent:#ff6600"><span class="dot"></span>猎聘</button>
+      <button class="tab" data-tab="iguopin" style="--accent:#d93025"><span class="dot"></span>国聘</button>
+      <button class="tab" data-tab="yingjiesheng" style="--accent:#65a30d"><span class="dot"></span>应届生</button>
+      <button class="tab" data-tab="zhaopin" style="--accent:#2563eb"><span class="dot"></span>智联招聘</button>
+      <button class="tab" data-tab="job51" style="--accent:#f97316"><span class="dot"></span>前程无忧</button>
+    </div>
+    <div class="right">
+      <div class="pill" title="已打开的平台会在后台保持运行，可同时在多个平台并行投递">
+        <span class="pill-dot"></span>
+        <span id="alive-text">并行保活: 1 个平台</span>
+      </div>
+      <button class="icon-btn" id="reload-btn" title="刷新当前标签页">↻</button>
+    </div>
+  </div>
+  <script>
+    function post(msg) {
+      try { window.ipc && window.ipc.postMessage(JSON.stringify(msg)); } catch (_) {}
+    }
+    var tabs = document.querySelectorAll('.tab');
+    tabs.forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        post({ action: 'switch', tab: btn.getAttribute('data-tab') });
+      });
+    });
+    document.getElementById('reload-btn').addEventListener('click', function() {
+      post({ action: 'reload' });
+    });
+    window.__BH_SYNC_TABS__ = function(activeId, loadedIds) {
+      var loadedSet = new Set(loadedIds || []);
+      tabs.forEach(function(btn) {
+        var id = btn.getAttribute('data-tab');
+        btn.classList.toggle('active', id === activeId);
+        btn.classList.toggle('loaded', loadedSet.has(id));
+      });
+      var count = loadedSet.size || 1;
+      document.getElementById('alive-text').textContent = '并行保活: ' + count + ' 个平台';
+    };
+  </script>
+</body>
+</html>"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_platform_tab_roundtrip() {
+        for tab in PlatformTab::ALL {
+            assert_eq!(PlatformTab::from_id(tab.id()), Some(tab));
+            assert!(tab.home_url().starts_with("https://"));
+        }
+        assert_eq!(PlatformTab::from_id("unknown"), None);
+    }
+
+    #[test]
+    fn test_format_tab_sync_js() {
+        let js = format_tab_sync_js(
+            PlatformTab::Liepin,
+            &[PlatformTab::Boss, PlatformTab::Liepin],
+        );
+        assert!(js.contains("\"liepin\""));
+        assert!(js.contains("[\"boss\",\"liepin\"]"));
+    }
+}

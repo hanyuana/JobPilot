@@ -15,5 +15,6 @@ pub mod pdf;
 pub mod proxy;
 pub mod single_instance;
 pub mod storage;
+pub mod tabs;
 pub mod url_policy;
 pub mod window_state;

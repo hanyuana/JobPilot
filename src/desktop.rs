@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
@@ -39,21 +40,28 @@ use crate::notify::{play_alert_beep, send_windows_notification};
 use crate::pdf::{handle_save_pdf_with_picker, render_html_to_pdf_file, PdfSaveRequest};
 use crate::proxy::{build_boss_webview_browser_args, detect_system_proxy};
 use crate::storage::ExtensionStorage;
+use crate::tabs::{
+    content_bounds, format_tab_sync_js, tab_bar_bounds, PlatformTab, TabBarIpcMessage,
+    TAB_BAR_HTML,
+};
 use crate::url_policy::{
     classify_ai_window_open, classify_main_window_open, is_boss_login_oauth_url,
     is_supported_job_platform_url, is_trusted_ai_console_url, WindowOpenDisposition, AI_PARTITION,
-    CHAT_URL, IGUOPIN_URL, JOB51_URL, JOBS_URL, LIEPIN_URL, PARTITION, RESUME_URL, START_URL,
-    YINGJIESHENG_URL, ZHAOPIN_URL,
+    CHAT_URL, JOBS_URL, PARTITION, RESUME_URL, START_URL,
 };
 use crate::window_state::WindowState;
 
 #[derive(Debug, Clone)]
 pub enum UserEvent {
-    /// Evaluate JavaScript in the main WebView
+    /// Evaluate JavaScript in the Boss main WebView
     EvaluateMainJs(String),
+    /// Evaluate JavaScript in a specific platform tab WebView
+    EvaluatePlatformJs(PlatformTab, String),
     /// Evaluate JavaScript in the detail preview WebView
     EvaluateDetailJs(String),
-    /// Evaluate `boss.js` in the main WebView when a Boss直聘 page finishes DOM init
+    /// Switch to (and lazily create) a platform tab while keeping other tabs alive in background
+    SwitchTab(PlatformTab),
+    /// Evaluate `boss.js` in the Boss WebView when a Boss直聘 page finishes DOM init
     InjectBossJs,
     /// Navigate main WebView to a URL
     NavigateMain(String),
@@ -237,8 +245,39 @@ pub fn run_desktop_app() -> Result<()> {
         ),
     );
 
+    let initial_scale = main_window.scale_factor();
+    let initial_logical = main_window.inner_size().to_logical::<f64>(initial_scale);
+    let mut cur_width = initial_logical.width;
+    let mut cur_height = initial_logical.height;
+
+    let tab_ipc_proxy = proxy.clone();
+    let tab_bar_builder = WebViewBuilder::new_with_web_context(&mut main_web_context)
+        .with_html(TAB_BAR_HTML)
+        .with_bounds(tab_bar_bounds(cur_width))
+        .with_ipc_handler(move |req| {
+            if let Ok(msg) = serde_json::from_str::<TabBarIpcMessage>(req.body()) {
+                match msg {
+                    TabBarIpcMessage::Switch { tab } => {
+                        if let Some(target) = PlatformTab::from_id(&tab) {
+                            let _ = tab_ipc_proxy.send_event(UserEvent::SwitchTab(target));
+                        }
+                    }
+                    TabBarIpcMessage::Reload => {
+                        let _ = tab_ipc_proxy.send_event(UserEvent::MenuAction(AppMenuAction::Reload));
+                    }
+                }
+            }
+        });
+    #[cfg(target_os = "windows")]
+    let tab_bar_builder = tab_bar_builder.with_additional_browser_args(&browser_args);
+
+    let tab_bar_webview = tab_bar_builder
+        .build_as_child(&main_window)
+        .context("初始化顶部标签栏失败")?;
+
     let main_webview_builder = WebViewBuilder::new_with_web_context(&mut main_web_context)
         .with_url(START_URL)
+        .with_bounds(content_bounds(cur_width, cur_height))
         .with_devtools(true)
         .with_initialization_script(&init_script)
         .with_ipc_handler(move |req| {
@@ -372,9 +411,13 @@ pub fn run_desktop_app() -> Result<()> {
     #[cfg(target_os = "windows")]
     let main_webview_builder = main_webview_builder.with_additional_browser_args(&browser_args);
 
-    let main_webview = main_webview_builder
-        .build(&main_window)
+    let boss_webview = main_webview_builder
+        .build_as_child(&main_window)
         .context("初始化主 WebView 失败")?;
+
+    let mut platform_webviews: HashMap<PlatformTab, WebView> = HashMap::new();
+    platform_webviews.insert(PlatformTab::Boss, boss_webview);
+    let mut active_tab = PlatformTab::Boss;
 
     // State for optional secondary windows (AI Console & Boss detail preview)
     let mut ai_console_window: Option<(Window, WebView, WebContext)> = None;
@@ -390,6 +433,23 @@ pub fn run_desktop_app() -> Result<()> {
         match event {
             Event::NewEvents(StartCause::Init) => {
                 logger.log("app-ready", START_URL);
+            }
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::Resized(physical_size),
+                ..
+            } if window_id == main_window_id => {
+                let scale = main_window.scale_factor();
+                let logical = physical_size.to_logical::<f64>(scale);
+                if logical.width > 100.0 && logical.height > 100.0 {
+                    cur_width = logical.width;
+                    cur_height = logical.height;
+                    let _ = tab_bar_webview.set_bounds(tab_bar_bounds(cur_width));
+                    let c_rect = content_bounds(cur_width, cur_height);
+                    for wv in platform_webviews.values() {
+                        let _ = wv.set_bounds(c_rect);
+                    }
+                }
             }
             Event::WindowEvent {
                 window_id,
@@ -431,28 +491,134 @@ pub fn run_desktop_app() -> Result<()> {
             }
             Event::UserEvent(user_event) => match user_event {
                 UserEvent::EvaluateMainJs(script) => {
-                    let _ = main_webview.evaluate_script(&script);
+                    if let Some(boss_wv) = platform_webviews.get(&PlatformTab::Boss) {
+                        let _ = boss_wv.evaluate_script(&script);
+                    }
+                }
+                UserEvent::EvaluatePlatformJs(tab, script) => {
+                    if let Some(wv) = platform_webviews.get(&tab) {
+                        let _ = wv.evaluate_script(&script);
+                    }
                 }
                 UserEvent::EvaluateDetailJs(script) => {
                     if let Some((_, ref detail_wv)) = detail_preview_window {
                         let _ = detail_wv.evaluate_script(&script);
                     }
                 }
+                UserEvent::SwitchTab(target_tab) => {
+                    // Lazily create target platform child WebView so unused platforms cost 0 MB RAM,
+                    // while opened platforms stay alive in background for concurrent auto-delivery.
+                    if !platform_webviews.contains_key(&target_tab) {
+                        let p_proxy = proxy.clone();
+                        let p_nav_proxy = proxy.clone();
+                        let p_popup_proxy = proxy.clone();
+                        let p_storage = storage.clone();
+                        let p_http = diag_http_client.clone();
+
+                        let builder = WebViewBuilder::new_with_web_context(&mut main_web_context)
+                            .with_url(target_tab.home_url())
+                            .with_bounds(content_bounds(cur_width, cur_height))
+                            .with_devtools(true)
+                            .with_initialization_script(MULTI_PLATFORM_HELPER_JS)
+                            .with_ipc_handler(move |req| {
+                                if let Ok(IpcRequest::AiQuickAssist(ai_req)) =
+                                    serde_json::from_str::<IpcRequest>(req.body())
+                                {
+                                    let st = p_storage.clone();
+                                    let client = p_http.clone();
+                                    let proxy_clone = p_proxy.clone();
+                                    thread::spawn(move || {
+                                        let req_id_json = serde_json::to_string(&ai_req.request_id)
+                                            .unwrap_or_else(|_| "\"\"".to_string());
+                                        let (ok, text) = match execute_ai_quick_assist(&st, &client, &ai_req) {
+                                            Ok(reply) => (true, reply),
+                                            Err(err) => (false, err),
+                                        };
+                                        let text_json = serde_json::to_string(&text)
+                                            .unwrap_or_else(|_| "\"\"".to_string());
+                                        let js = format!(
+                                            "window.__BOSS_HELPER_MULTI_AI_RESULT__ && window.__BOSS_HELPER_MULTI_AI_RESULT__({req_id_json}, {ok}, {text_json});"
+                                        );
+                                        let _ = proxy_clone.send_event(UserEvent::EvaluatePlatformJs(target_tab, js));
+                                    });
+                                }
+                            })
+                            .with_navigation_handler(move |url: String| {
+                                if url == "about:blank"
+                                    || url.starts_with("data:")
+                                    || is_supported_job_platform_url(&url)
+                                    || is_boss_login_oauth_url(&url)
+                                {
+                                    true
+                                } else if is_trusted_ai_console_url(&url) {
+                                    let _ = p_nav_proxy.send_event(UserEvent::OpenAiConsole(url));
+                                    false
+                                } else {
+                                    let _ = open::that(&url);
+                                    false
+                                }
+                            })
+                            .with_new_window_req_handler(move |url: String, _features| {
+                                match classify_main_window_open(&url) {
+                                    WindowOpenDisposition::OpenInDetailWindow(target) => {
+                                        let _ = p_popup_proxy.send_event(UserEvent::OpenDetailWindow(target));
+                                    }
+                                    WindowOpenDisposition::OpenInAiConsole(target) => {
+                                        let _ = p_popup_proxy.send_event(UserEvent::OpenAiConsole(target));
+                                    }
+                                    WindowOpenDisposition::LoadInMainWindow(target) => {
+                                        let _ = p_popup_proxy.send_event(UserEvent::OpenDetailWindow(target));
+                                    }
+                                    WindowOpenDisposition::OpenExternal(target) => {
+                                        let _ = open::that(&target);
+                                    }
+                                }
+                                NewWindowResponse::Deny
+                            });
+                        #[cfg(target_os = "windows")]
+                        let builder = builder.with_additional_browser_args(&browser_args);
+
+                        if let Ok(wv) = builder.build_as_child(&main_window) {
+                            platform_webviews.insert(target_tab, wv);
+                        }
+                    }
+
+                    let c_rect = content_bounds(cur_width, cur_height);
+                    for (&tab, wv) in &platform_webviews {
+                        if tab == target_tab {
+                            let _ = wv.set_bounds(c_rect);
+                            let _ = wv.set_visible(true);
+                            let _ = wv.focus();
+                        } else {
+                            let _ = wv.set_visible(false);
+                        }
+                    }
+                    active_tab = target_tab;
+                    main_window.set_title(target_tab.window_title());
+                    let loaded: Vec<PlatformTab> = platform_webviews.keys().copied().collect();
+                    let sync_js = format_tab_sync_js(active_tab, &loaded);
+                    let _ = tab_bar_webview.evaluate_script(&sync_js);
+                }
                 UserEvent::InjectBossJs => {
+                    let Some(boss_wv) = platform_webviews.get(&PlatformTab::Boss) else {
+                        return;
+                    };
                     let ext_dir = resolve_extension_dir();
                     let has_external_override = ext_dir.join("boss.js").exists()
                         || ext_dir.join("content-scripts").join("content.css").exists()
                         || ext_dir.join("assets").join("boss.css").exists();
                     if has_external_override {
                         if let Ok(bundle) = ExtensionBundle::load_default() {
-                            let _ = main_webview.evaluate_script(&bundle.build_boss_js_eval_script());
+                            let _ = boss_wv.evaluate_script(&bundle.build_boss_js_eval_script());
                             return;
                         }
                     }
-                    let _ = main_webview.evaluate_script(&boss_eval_script);
+                    let _ = boss_wv.evaluate_script(&boss_eval_script);
                 }
                 UserEvent::NavigateMain(url) => {
-                    let _ = main_webview.load_url(&url);
+                    if let Some(wv) = platform_webviews.get(&active_tab) {
+                        let _ = wv.load_url(&url);
+                    }
                 }
                 UserEvent::OpenDetailWindow(url) => {
                     if let Some((ref win, ref webview)) = detail_preview_window {
@@ -587,60 +753,69 @@ pub fn run_desktop_app() -> Result<()> {
                 UserEvent::MenuAction(action) => match action {
                     AppMenuAction::NavigateHome => {
                         restore_and_focus_window(&main_window);
-                        main_window.set_title("BossHelper");
-                        let _ = main_webview.load_url(START_URL);
+                        let _ = proxy.send_event(UserEvent::SwitchTab(PlatformTab::Boss));
+                        if let Some(wv) = platform_webviews.get(&PlatformTab::Boss) {
+                            let _ = wv.load_url(START_URL);
+                        }
                     }
                     AppMenuAction::NavigateJobs => {
                         restore_and_focus_window(&main_window);
-                        main_window.set_title("BossHelper");
-                        let _ = main_webview.load_url(JOBS_URL);
+                        let _ = proxy.send_event(UserEvent::SwitchTab(PlatformTab::Boss));
+                        if let Some(wv) = platform_webviews.get(&PlatformTab::Boss) {
+                            let _ = wv.load_url(JOBS_URL);
+                        }
                     }
                     AppMenuAction::NavigateChat => {
                         restore_and_focus_window(&main_window);
-                        main_window.set_title("BossHelper");
-                        let _ = main_webview.load_url(CHAT_URL);
+                        let _ = proxy.send_event(UserEvent::SwitchTab(PlatformTab::Boss));
+                        if let Some(wv) = platform_webviews.get(&PlatformTab::Boss) {
+                            let _ = wv.load_url(CHAT_URL);
+                        }
                     }
                     AppMenuAction::NavigateResume => {
                         restore_and_focus_window(&main_window);
-                        main_window.set_title("BossHelper");
-                        let _ = main_webview.load_url(RESUME_URL);
+                        let _ = proxy.send_event(UserEvent::SwitchTab(PlatformTab::Boss));
+                        if let Some(wv) = platform_webviews.get(&PlatformTab::Boss) {
+                            let _ = wv.load_url(RESUME_URL);
+                        }
                     }
                     AppMenuAction::SwitchLiepin => {
                         restore_and_focus_window(&main_window);
-                        main_window.set_title("BossHelper - 猎聘");
-                        let _ = main_webview.load_url(LIEPIN_URL);
+                        let _ = proxy.send_event(UserEvent::SwitchTab(PlatformTab::Liepin));
                     }
                     AppMenuAction::SwitchIGuopin => {
                         restore_and_focus_window(&main_window);
-                        main_window.set_title("BossHelper - 国聘");
-                        let _ = main_webview.load_url(IGUOPIN_URL);
+                        let _ = proxy.send_event(UserEvent::SwitchTab(PlatformTab::IGuopin));
                     }
                     AppMenuAction::SwitchYingjiesheng => {
                         restore_and_focus_window(&main_window);
-                        main_window.set_title("BossHelper - 应届生求职网");
-                        let _ = main_webview.load_url(YINGJIESHENG_URL);
+                        let _ = proxy.send_event(UserEvent::SwitchTab(PlatformTab::Yingjiesheng));
                     }
                     AppMenuAction::SwitchZhaopin => {
                         restore_and_focus_window(&main_window);
-                        main_window.set_title("BossHelper - 智联招聘");
-                        let _ = main_webview.load_url(ZHAOPIN_URL);
+                        let _ = proxy.send_event(UserEvent::SwitchTab(PlatformTab::Zhaopin));
                     }
                     AppMenuAction::Switch51Job => {
                         restore_and_focus_window(&main_window);
-                        main_window.set_title("BossHelper - 前程无忧 51Job");
-                        let _ = main_webview.load_url(JOB51_URL);
+                        let _ = proxy.send_event(UserEvent::SwitchTab(PlatformTab::Job51));
                     }
                     AppMenuAction::Reload => {
-                        let _ = main_webview.evaluate_script("location.reload();");
+                        if let Some(wv) = platform_webviews.get(&active_tab) {
+                            let _ = wv.evaluate_script("location.reload();");
+                        }
                     }
                     AppMenuAction::ForceReload => {
-                        let _ = main_webview.evaluate_script("location.reload(true);");
+                        if let Some(wv) = platform_webviews.get(&active_tab) {
+                            let _ = wv.evaluate_script("location.reload(true);");
+                        }
                     }
                     AppMenuAction::ToggleDevTools => {
-                        if main_webview.is_devtools_open() {
-                            main_webview.close_devtools();
-                        } else {
-                            main_webview.open_devtools();
+                        if let Some(wv) = platform_webviews.get(&active_tab) {
+                            if wv.is_devtools_open() {
+                                wv.close_devtools();
+                            } else {
+                                wv.open_devtools();
+                            }
                         }
                     }
                     AppMenuAction::OpenExtensionEditor => {
@@ -698,7 +873,9 @@ pub fn run_desktop_app() -> Result<()> {
                             match restore_backup_zip(&src_zip, &default_app_data_dir()) {
                                 Ok(()) => {
                                     let _ = storage.reload_from_disk();
-                                    let _ = main_webview.evaluate_script("location.reload();");
+                                    if let Some(wv) = platform_webviews.get(&active_tab) {
+                                        let _ = wv.evaluate_script("location.reload();");
+                                    }
                                     show_message_box(
                                         "恢复成功",
                                         "已恢复备份数据并刷新页面。",
@@ -750,15 +927,21 @@ pub fn run_desktop_app() -> Result<()> {
                     }
                     AppMenuAction::ZoomReset => {
                         zoom_factor = 1.0;
-                        let _ = main_webview.zoom(zoom_factor);
+                        if let Some(wv) = platform_webviews.get(&active_tab) {
+                            let _ = wv.zoom(zoom_factor);
+                        }
                     }
                     AppMenuAction::ZoomIn => {
                         zoom_factor = (zoom_factor + 0.1).min(3.0);
-                        let _ = main_webview.zoom(zoom_factor);
+                        if let Some(wv) = platform_webviews.get(&active_tab) {
+                            let _ = wv.zoom(zoom_factor);
+                        }
                     }
                     AppMenuAction::ZoomOut => {
                         zoom_factor = (zoom_factor - 0.1).max(0.5);
-                        let _ = main_webview.zoom(zoom_factor);
+                        if let Some(wv) = platform_webviews.get(&active_tab) {
+                            let _ = wv.zoom(zoom_factor);
+                        }
                     }
                     AppMenuAction::ToggleFullscreen => {
                         if main_window.fullscreen().is_some() {
