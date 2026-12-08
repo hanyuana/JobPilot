@@ -163,6 +163,27 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       return origSend.apply(this, arguments);
     };
   } catch (_) {}
+  try {
+    var origFetch = window.fetch;
+    if (typeof origFetch === 'function') {
+      window.fetch = function(input) {
+        var url = typeof input === 'string' ? input : (input && input.url) || '';
+        var p = origFetch.apply(this, arguments);
+        if (/\/wapi\/zpgeek\/(search\/joblist|pc\/recommend\/job\/list|job\/detail)/.test(url)) {
+          p.then(function(res) {
+            try {
+              res.clone().json().then(function(json) {
+                var zp = json && json.zpData;
+                if (zp && Array.isArray(zp.jobList)) cacheJobList(zp.jobList);
+                if (zp && zp.jobInfo) cacheJobList([zp.jobInfo]);
+              }).catch(function() {});
+            } catch (_) {}
+          }).catch(function() {});
+        }
+        return p;
+      };
+    }
+  } catch (_) {}
 
   function decodeBossSalary(raw) {
     var s = String(raw || '');
@@ -354,6 +375,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
             '<button type="button" class="bh-btn" id="p-ds">DeepSeek预设</button>' +
             '<button type="button" class="bh-btn" id="p-db">豆包预设</button>' +
             '<button type="button" class="bh-btn" id="p-ol">本地Ollama</button>' +
+            '<button type="button" class="bh-btn primary" id="p-test-ai">🔌 测试连接</button>' +
           '</div>' +
           '<div class="bh-grid">' +
             '<div class="bh-field"><label>API 接口地址 (Base URL)</label><input class="bh-inp" id="c-ai-url"></div>' +
@@ -457,6 +479,32 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     drawer.addEventListener('change', syncCfgFromUi);
     drawer.addEventListener('input', syncCfgFromUi);
     $('#c-resume').addEventListener('blur', syncCfgFromUi);
+    saveModelToHost();
+
+    $('#p-test-ai').onclick = async function() {
+      syncCfgFromUi();
+      if (!cfg.aiApiKey && cfg.aiProvider !== 'ollama') {
+        setLog('⚠️ 请先填写 API Key 再测试连接');
+        return;
+      }
+      var btn = $('#p-test-ai');
+      btn.disabled = true;
+      btn.textContent = '⏳ 测试中...';
+      setLog('正在测试 AI 模型连接：' + cfg.aiModel);
+      var res = await callHost('ai:quick-assist', {
+        mode: 'score',
+        platform: '连接测试',
+        pageTitle: '前端开发工程师',
+        jdText: '熟悉 Vue/React/TypeScript，负责 Web 前端开发。'
+      }, 25000);
+      btn.disabled = false;
+      btn.textContent = '🔌 测试连接';
+      if (res && res.ok) {
+        setLog('✅ AI 连接正常：' + String(res.text || '').replace(/\s+/g, ' ').slice(0, 48));
+      } else {
+        setLog('❌ AI 连接失败：' + ((res && (res.text || res.error)) || '请检查地址与 Key'));
+      }
+    };
 
     $('#p-ds').onclick = function() {
       cfg.aiProvider = 'deepseek';
@@ -520,7 +568,8 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     var stopFlag = false;
     var sentCount = 0;
     var skipCount = 0;
-    var visitedCards = new WeakSet();
+    var deliveredCards = new WeakSet();
+    var roundVisited = new WeakSet();
 
     function markCard(card, ok, reason) {
       var titleEl = card.querySelector('.job-name,.job-title');
@@ -674,6 +723,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       }
       running = true;
       stopFlag = false;
+      roundVisited = new WeakSet();
       runBtn.className = 'bh-btn danger';
       runBtn.textContent = '⏹ 停止投递 (Esc)';
       setLog(incCheck.length > 0 ? ('已锁定目标词：' + incCheck.join('/')) : ('已按期望保护启动：' + detectedExpect));
@@ -691,7 +741,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         }
 
         var cards = Array.from(document.querySelectorAll('.job-card-wrapper,.job-card-box,.rec-job-list > li,.job-list-box > li'));
-        var nextCard = cards.find(function(c) { return !visitedCards.has(c) && c.offsetParent !== null; });
+        var nextCard = cards.find(function(c) { return !deliveredCards.has(c) && !roundVisited.has(c) && c.offsetParent !== null; });
 
         if (!nextCard) {
           if (!cfg.autoNextPage || noNewRounds >= 4) {
@@ -706,7 +756,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         }
 
         noNewRounds = 0;
-        visitedCards.add(nextCard);
+        roundVisited.add(nextCard);
         var titleText = ((nextCard.querySelector('.job-name,.job-title') || {}).textContent || '').trim();
         var compText = ((nextCard.querySelector('.boss-name,.company-name,.brand-name,.job-card-footer .boss-name') || {}).textContent || '').trim();
         var salText = decodeBossSalary((nextCard.querySelector('.job-salary,.salary') || {}).textContent || '').trim();
@@ -764,6 +814,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         var chatBtn = document.querySelector('.job-detail-box .op-btn-chat,.job-detail-header .btn-startchat,a.op-btn-chat');
         var chatTxt = ((chatBtn && chatBtn.textContent) || '').trim();
         if (!chatBtn || /继续沟通/.test(chatTxt)) {
+          deliveredCards.add(nextCard);
           skipCount++;
           markCard(nextCard, false, '已沟通');
           statPill.textContent = '已投 ' + sentCount + ' · 跳过 ' + skipCount;
@@ -826,6 +877,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
 
         // Click "立即沟通"
         chatBtn.click();
+        deliveredCards.add(nextCard);
         sentCount++;
         markCard(nextCard, true, '✓ 已投递');
         statPill.textContent = '已投 ' + sentCount + ' · 跳过 ' + skipCount;

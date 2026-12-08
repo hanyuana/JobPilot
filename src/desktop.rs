@@ -722,6 +722,11 @@ pub fn run_desktop_app() -> Result<()> {
 
                         if let Ok(wv) = builder.build_as_child(&main_window) {
                             platform_webviews.insert(target_tab, wv);
+                            let sync_proxy = proxy.clone();
+                            thread::spawn(move || {
+                                thread::sleep(Duration::from_millis(2500));
+                                let _ = sync_proxy.send_event(UserEvent::BroadcastRuntimeConfig);
+                            });
                         }
                         }
                     }

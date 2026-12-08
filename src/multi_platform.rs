@@ -344,7 +344,8 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
     // Real-DOM AI auto-delivery runner (Liepin, Zhaopin, IGuopin, Yingjiesheng, 51Job)
     var running = false;
     var stopFlag = false;
-    var processedCards = new WeakSet();
+    var deliveredCards = new WeakSet();
+    var roundProcessed = new WeakSet();
 
     function sleepInterruptible(ms) {
       return new Promise(function(resolve) {
@@ -453,6 +454,7 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
       }
       running = true;
       stopFlag = false;
+      roundProcessed = new WeakSet();
       batchBtn.className = 'bh-mp-btn danger';
       batchBtn.textContent = '⏹ 停止投递 (Esc)';
       var totalClicked = 0;
@@ -473,7 +475,8 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
 
         applyDomFilter();
         var cards = Array.from(document.querySelectorAll(platform.cardSelectors)).filter(function(c) {
-          return !processedCards.has(c)
+          return !deliveredCards.has(c)
+            && !roundProcessed.has(c)
             && !c.classList.contains('bh-mp-filtered')
             && c.dataset.bhCrossDup !== '1'
             && c.offsetParent !== null;
@@ -511,7 +514,7 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
           }
 
           var card = cards[j];
-          processedCards.add(card);
+          roundProcessed.add(card);
           var titleNode = card.querySelector(platform.titleSelectors);
           var jobTitle = ((titleNode && titleNode.textContent) || '').replace(/✓\s*已投过/g, '').trim().slice(0, 60);
           var compNode = card.querySelector(platform.companySelectors || '[class*="company"],[class*="brand"],[class*="corp"],a[href*="company"]');
@@ -561,6 +564,7 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
           try {
             applyBtn.click();
             await handlePostApplyModal();
+            deliveredCards.add(card);
             totalClicked++;
             if (!chkAi.checked) markCardAi(card, true, '✓ 已投递');
             postIpc({ kind: 'delivery:record', platform: platform.name, company: compName, jobTitle: jobTitle });
