@@ -22,11 +22,12 @@ pub enum PlatformTab {
     IGuopin,
     Yingjiesheng,
     Job51,
+    AiCenter,
     Dashboard,
 }
 
 impl PlatformTab {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Boss,
         Self::Liepin,
         Self::Zhaopin,
@@ -37,6 +38,7 @@ impl PlatformTab {
         Self::IGuopin,
         Self::Yingjiesheng,
         Self::Job51,
+        Self::AiCenter,
         Self::Dashboard,
     ];
 
@@ -52,6 +54,7 @@ impl PlatformTab {
             Self::IGuopin => "iguopin",
             Self::Yingjiesheng => "yingjiesheng",
             Self::Job51 => "job51",
+            Self::AiCenter => "aicenter",
             Self::Dashboard => "dashboard",
         }
     }
@@ -68,6 +71,7 @@ impl PlatformTab {
             "iguopin" => Some(Self::IGuopin),
             "yingjiesheng" => Some(Self::Yingjiesheng),
             "job51" => Some(Self::Job51),
+            "aicenter" => Some(Self::AiCenter),
             "dashboard" => Some(Self::Dashboard),
             _ => None,
         }
@@ -85,7 +89,8 @@ impl PlatformTab {
             Self::IGuopin => "国聘",
             Self::Yingjiesheng => "应届生",
             Self::Job51 => "前程无忧",
-            Self::Dashboard => "总览与设置",
+            Self::AiCenter => "AI 与高德",
+            Self::Dashboard => "总览与台账",
         }
     }
 
@@ -101,7 +106,8 @@ impl PlatformTab {
             Self::IGuopin => "BossHelper - 国聘",
             Self::Yingjiesheng => "BossHelper - 应届生求职网",
             Self::Job51 => "BossHelper - 前程无忧 51Job",
-            Self::Dashboard => "BossHelper - 总览与设置",
+            Self::AiCenter => "BossHelper - AI / 高德 / 简历中心",
+            Self::Dashboard => "BossHelper - 总览与台账",
         }
     }
 
@@ -117,6 +123,7 @@ impl PlatformTab {
             Self::IGuopin => IGUOPIN_URL,
             Self::Yingjiesheng => YINGJIESHENG_URL,
             Self::Job51 => JOB51_URL,
+            Self::AiCenter => "about:blank",
             Self::Dashboard => "about:blank",
         }
     }
@@ -250,7 +257,8 @@ pub const TAB_BAR_HTML: &str = r#"<!DOCTYPE html>
       <button class="tab" data-tab="job51" style="--accent:#f97316"><span class="dot"></span>前程无忧</button>
     </div>
     <div class="right">
-      <button class="tab" data-tab="dashboard" style="--accent:#007aff"><span class="dot"></span>📊 总览与设置</button>
+      <button class="tab" data-tab="aicenter" style="--accent:#8b5cf6"><span class="dot"></span>🤖 AI / 高德</button>
+      <button class="tab" data-tab="dashboard" style="--accent:#007aff"><span class="dot"></span>📊 总览与台账</button>
       <div class="pill" title="已打开的平台会在后台保持运行，可同时在多个平台并行投递">
         <span class="pill-dot"></span>
         <span id="alive-text">并行保活: 1 个平台</span>
@@ -278,7 +286,7 @@ pub const TAB_BAR_HTML: &str = r#"<!DOCTYPE html>
         btn.classList.toggle('active', id === activeId);
         btn.classList.toggle('loaded', loadedSet.has(id));
       });
-      var count = Array.from(loadedSet).filter(function(id) { return id !== 'dashboard'; }).length || 1;
+      var count = Array.from(loadedSet).filter(function(id) { return id !== 'dashboard' && id !== 'aicenter'; }).length || 1;
       document.getElementById('alive-text').textContent = '并行保活: ' + count + ' 个平台';
     };
   </script>

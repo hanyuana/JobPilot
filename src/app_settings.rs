@@ -21,6 +21,92 @@ pub enum ProxyMode {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct GlobalAiConfig {
+    #[serde(default = "default_ai_provider")]
+    pub provider: String,
+    #[serde(default = "default_ai_base_url")]
+    pub base_url: String,
+    #[serde(default)]
+    pub api_key: String,
+    #[serde(default = "default_ai_model")]
+    pub model: String,
+    #[serde(default = "default_ai_min_score")]
+    pub min_score: u32,
+}
+
+fn default_ai_provider() -> String {
+    "deepseek".to_string()
+}
+fn default_ai_base_url() -> String {
+    "https://api.deepseek.com".to_string()
+}
+fn default_ai_model() -> String {
+    "deepseek-chat".to_string()
+}
+fn default_ai_min_score() -> u32 {
+    70
+}
+
+impl Default for GlobalAiConfig {
+    fn default() -> Self {
+        Self {
+            provider: default_ai_provider(),
+            base_url: default_ai_base_url(),
+            api_key: String::new(),
+            model: default_ai_model(),
+            min_score: default_ai_min_score(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalAmapConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub api_key: String,
+    #[serde(default)]
+    pub origin: String,
+    #[serde(default = "default_amap_city")]
+    pub city: String,
+    #[serde(default = "default_amap_mode")]
+    pub mode: String,
+    #[serde(default = "default_amap_max_km")]
+    pub max_straight_km: u32,
+    #[serde(default = "default_amap_max_min")]
+    pub max_minutes: u32,
+}
+
+fn default_amap_city() -> String {
+    "北京".to_string()
+}
+fn default_amap_mode() -> String {
+    "transit".to_string()
+}
+fn default_amap_max_km() -> u32 {
+    25
+}
+fn default_amap_max_min() -> u32 {
+    60
+}
+
+impl Default for GlobalAmapConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            api_key: String::new(),
+            origin: String::new(),
+            city: default_amap_city(),
+            mode: default_amap_mode(),
+            max_straight_km: default_amap_max_km(),
+            max_minutes: default_amap_max_min(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     #[serde(default)]
     pub proxy_mode: ProxyMode,
@@ -30,6 +116,10 @@ pub struct AppSettings {
     pub daily_limit_per_platform: u32,
     #[serde(default)]
     pub custom_blacklist: Vec<String>,
+    #[serde(default)]
+    pub ai: GlobalAiConfig,
+    #[serde(default)]
+    pub amap: GlobalAmapConfig,
 }
 
 fn default_daily_limit() -> u32 {
@@ -43,6 +133,8 @@ impl Default for AppSettings {
             prevent_sleep: false,
             daily_limit_per_platform: default_daily_limit(),
             custom_blacklist: Vec::new(),
+            ai: GlobalAiConfig::default(),
+            amap: GlobalAmapConfig::default(),
         }
     }
 }
@@ -388,6 +480,7 @@ mod tests {
             prevent_sleep: true,
             daily_limit_per_platform: 60,
             custom_blacklist: vec!["某外包公司".to_string(), "测试公司".to_string()],
+            ..AppSettings::default()
         };
         st.save_to(&path);
         let loaded = AppSettings::load_from(&path);

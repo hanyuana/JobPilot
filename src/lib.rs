@@ -1,3 +1,4 @@
+pub mod ai_center;
 pub mod ai_proxy;
 pub mod amap;
 pub mod app_settings;

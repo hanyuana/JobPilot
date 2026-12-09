@@ -227,26 +227,14 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
     </div>
   </div>
 
-  <div class="card">
-    <div class="sec-title">
-      <span>📊 招聘要求高频统计 &amp; AI 简历优化</span>
-      <span class="hint" id="jd-stat-hint">已自动记录 0 份岗位招聘要求 (JD)</span>
+  <div class="card" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+    <div>
+      <div style="font-size:15px;font-weight:600;">🤖 AI 模型 · 高德地图通勤 · 主简历优化已升级为独立中心</div>
+      <div class="hint" id="jd-stat-hint">已自动记录 0 份岗位招聘要求 (JD) · 点击右侧按钮进入统一配置与 AI 简历优化</div>
     </div>
-    <div class="chip-wrap" id="req-chips"></div>
-    <div class="field">
-      <span class="label">您的原始简历（将结合上方已投递岗位的高频招聘要求，由 AI 诊断差距并生成优化方案 / A4 PDF）</span>
-      <textarea id="dash-resume" style="min-height:110px;" placeholder="粘贴您的基本信息、核心技能、工作与项目经历、教育背景（自动保存在本地）..."></textarea>
-    </div>
-    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-      <button class="btn btn-ghost" id="btn-sync-boss-resume">🔄 读取 BOSS 简历(在线/附件)</button>
-      <button class="btn btn-ghost" id="btn-import-local-resume">📂 导入本地简历 (PDF/Word)</button>
-      <button class="btn btn-primary" id="btn-ai-opt">✨ AI 根据高频要求优化简历</button>
-      <button class="btn btn-ghost" id="btn-ai-opt-pdf">📄 生成高频优化版 A4 PDF 简历</button>
-      <button class="btn btn-ghost" id="btn-copy-ai" style="display:none;">📋 复制优化建议</button>
-      <span class="hint" id="ai-opt-status"></span>
-    </div>
-    <div class="ai-out" id="ai-opt-out"></div>
+    <button class="btn btn-primary" onclick="post({action:'switch_platform',tab:'aicenter'})">前往 🤖 AI / 高德中心 →</button>
   </div>
+  <div style="display:none;"><div id="req-chips"></div><textarea id="dash-resume"></textarea><button id="btn-sync-boss-resume"></button><button id="btn-import-local-resume"></button><button id="btn-ai-opt"></button><button id="btn-ai-opt-pdf"></button><button id="btn-copy-ai"></button><span id="ai-opt-status"></span><div id="ai-opt-out"></div></div>
 
   <div class="card">
     <div class="sec-title" style="flex-wrap:wrap;gap:10px;">

@@ -109,6 +109,20 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     runtimeCfg.appliedCompanies = Array.isArray(rc.appliedCompanies) ? rc.appliedCompanies : [];
     if (rc.dailyLimit) runtimeCfg.dailyLimit = Number(rc.dailyLimit) || 80;
     if (rc.todayCount != null) runtimeCfg.todayCount = Number(rc.todayCount) || 0;
+    if (rc.aiMinScore) cfg.aiMinScore = Number(rc.aiMinScore) || 70;
+    if (rc.amap && typeof rc.amap === 'object') {
+      cfg.amapKey = rc.amap.apiKey || cfg.amapKey || '';
+      cfg.amapOrigin = rc.amap.origin || cfg.amapOrigin || '';
+      cfg.amapCity = rc.amap.city || cfg.amapCity || '北京';
+      cfg.amapMode = rc.amap.mode || cfg.amapMode || 'transit';
+      if (rc.amap.maxStraightKm) cfg.amapMaxStraightKm = Number(rc.amap.maxStraightKm) || 25;
+      if (rc.amap.maxMinutes) cfg.amapMaxMinutes = Number(rc.amap.maxMinutes) || 60;
+      if (typeof rc.amap.enabled === 'boolean') {
+        cfg.amapEnable = rc.amap.enabled;
+        var amapChk = document.getElementById('bh-quick-amap');
+        if (amapChk) amapChk.checked = cfg.amapEnable;
+      }
+    }
     if (typeof uiRefreshStat === 'function') uiRefreshStat();
   };
 
@@ -483,19 +497,15 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       '<div class="bh-bar">' +
         '<span class="bh-brand"><span class="bh-dot"></span>BossHelper</span>' +
         '<button type="button" id="bh-run-btn" class="bh-btn primary">▶ 开始自动投递</button>' +
-        '<input type="text" id="bh-quick-inc" class="bh-inp" style="width:190px;padding:5px 8px;" placeholder="必填目标词: 如 前端,Vue,React" title="职位标题必须包含此处任一词（逗号分隔），彻底防止误投无关岗位">' +
-        '<button type="button" id="bh-pdf-btn" class="bh-btn">📄 定制当前岗位 PDF 简历</button>' +
-        '<button type="button" id="bh-cfg-btn" class="bh-btn">⚙ 筛选 / 高德 / AI / 简历</button>' +
-        '<span class="bh-stat" id="bh-stat-pill">已投 0 · 跳过 0</span>' +
+        '<input type="text" id="bh-quick-inc" class="bh-inp" style="width:170px;padding:5px 8px;" placeholder="目标词: 如 前端开发" title="智能模糊匹配岗位关键词">' +
+        '<label class="bh-chk" title="启用全局 AI 打分筛选（在顶部「🤖 AI / 高德」中心配置模型）"><input type="checkbox" id="bh-quick-ai"> AI筛选</label>' +
+        '<label class="bh-chk" title="启用高德地图通勤筛选（在顶部「🤖 AI / 高德」中心配置居住地与Key）"><input type="checkbox" id="bh-quick-amap"> 高德通勤</label>' +
+        '<button type="button" id="bh-pdf-btn" class="bh-btn">📄 定制当前岗 PDF</button>' +
+        '<button type="button" id="bh-cfg-btn" class="bh-btn">⚙ 筛选规则</button>' +
+        '<span class="bh-stat" id="bh-stat-pill">今日已投 0/80</span>' +
         '<span class="bh-log" id="bh-log-line">极速原生引擎就绪</span>' +
       '</div>' +
       '<div class="bh-drawer" id="bh-drawer">' +
-        '<div class="bh-tabs">' +
-          '<button type="button" class="bh-tab active" data-p="filter">筛选规则</button>' +
-          '<button type="button" class="bh-tab" data-p="amap">高德地图通勤</button>' +
-          '<button type="button" class="bh-tab" data-p="ai">AI 模型与筛选</button>' +
-          '<button type="button" class="bh-tab" data-p="resume">我的原始简历 (PDF 定制)</button>' +
-        '</div>' +
         '<div class="bh-pane active" data-pane="filter">' +
           '<div class="bh-chk-row">' +
             '<label class="bh-chk"><input type="checkbox" id="c-outsource"> 屏蔽外包/Free岗</label>' +
@@ -504,46 +514,16 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
             '<label class="bh-chk"><input type="checkbox" id="c-inactive"> 过滤不活跃Boss</label>' +
             '<label class="bh-chk"><input type="checkbox" id="c-dedup"> 跨平台同公司去重</label>' +
             '<label class="bh-chk"><input type="checkbox" id="c-autonext"> 自动翻页续投</label>' +
+            '<span style="margin-left:auto;font-size:11.5px;color:#86868b;">AI 模型 / 高德通勤 / 主简历请前往顶部「🤖 AI / 高德」中心统一配置</span>' +
           '</div>' +
           '<div class="bh-grid">' +
-            '<div class="bh-field"><label>标题必含词（逗号分隔）</label><input class="bh-inp" id="c-inc" placeholder="如 前端,Vue,React"></div>' +
+            '<div class="bh-field"><label>目标岗位词（智能模糊匹配）</label><input class="bh-inp" id="c-inc" placeholder="如 前端开发"></div>' +
             '<div class="bh-field"><label>标题排除词（逗号分隔）</label><input class="bh-inp" id="c-exc" placeholder="如 实习,驻场,销售"></div>' +
             '<div class="bh-field"><label>公司排除词（逗号分隔）</label><input class="bh-inp" id="c-comp" placeholder="如 某外包公司"></div>' +
             '<div class="bh-field"><label>最低月薪下限 (K，0为不限)</label><input class="bh-inp" type="number" id="c-sal" min="0" max="200"></div>' +
             '<div class="bh-field"><label>投递最短间隔 (秒)</label><input class="bh-inp" type="number" id="c-dmin" min="2" max="60"></div>' +
             '<div class="bh-field"><label>投递最长间隔 (秒)</label><input class="bh-inp" type="number" id="c-dmax" min="3" max="120"></div>' +
           '</div>' +
-        '</div>' +
-        '<div class="bh-pane" data-pane="amap">' +
-          '<div class="bh-chk-row"><label class="bh-chk"><input type="checkbox" id="c-amap-en"> 启用高德地图通勤距离/时间筛选</label></div>' +
-          '<div class="bh-grid">' +
-            '<div class="bh-field"><label>高德 Web 服务 Key</label><input class="bh-inp" id="c-amap-key" placeholder="在高德开放平台申请"></div>' +
-            '<div class="bh-field"><label>居住地（地址或 经度,纬度）</label><input class="bh-inp" id="c-amap-orig" placeholder="如 北京市朝阳区望京SOHO"></div>' +
-            '<div class="bh-field"><label>所在城市</label><input class="bh-inp" id="c-amap-city" placeholder="如 北京"></div>' +
-            '<div class="bh-field"><label>通勤方式</label><select class="bh-sel" id="c-amap-mode"><option value="transit">公交地铁</option><option value="driving">驾车</option><option value="straight">仅直线距离</option></select></div>' +
-            '<div class="bh-field"><label>最大直线距离 (公里)</label><input class="bh-inp" type="number" id="c-amap-km" min="1" max="200"></div>' +
-            '<div class="bh-field"><label>最大通勤时间 (分钟)</label><input class="bh-inp" type="number" id="c-amap-min" min="5" max="300"></div>' +
-          '</div>' +
-        '</div>' +
-        '<div class="bh-pane" data-pane="ai">' +
-          '<div class="bh-chk-row">' +
-            '<label class="bh-chk"><input type="checkbox" id="c-ai-en"> 启用 AI 岗位匹配筛选</label>' +
-            '<button type="button" class="bh-btn" id="p-ds">DeepSeek预设</button>' +
-            '<button type="button" class="bh-btn" id="p-db">豆包预设</button>' +
-            '<button type="button" class="bh-btn" id="p-ol">本地Ollama</button>' +
-            '<button type="button" class="bh-btn primary" id="p-test-ai">🔌 测试连接</button>' +
-          '</div>' +
-          '<div class="bh-grid">' +
-            '<div class="bh-field"><label>API 接口地址 (Base URL)</label><input class="bh-inp" id="c-ai-url"></div>' +
-            '<div class="bh-field"><label>API Key</label><input class="bh-inp" type="password" id="c-ai-key" placeholder="sk-..."></div>' +
-            '<div class="bh-field"><label>模型名 (Model)</label><input class="bh-inp" id="c-ai-model"></div>' +
-            '<div class="bh-field"><label>AI 最低通过分数 (0-100)</label><input class="bh-inp" type="number" id="c-ai-score" min="1" max="100"></div>' +
-          '</div>' +
-        '</div>' +
-        '<div class="bh-pane" data-pane="resume">' +
-          '<div class="bh-chk-row"><button type="button" class="bh-btn primary" id="p-sync-resume">🔄 读取 BOSS 简历</button><button type="button" class="bh-btn" id="p-import-resume">📂 导入本地 PDF/Word 简历</button><span style="font-size:12px;color:#6e6e73;">自动与仪表盘同步</span></div>' +
-          '<div class="bh-field"><label>原始简历正文（本地安全存储，点击顶部“定制当前岗位 PDF 简历”时由 AI 严格基于真实经历生成 A4 PDF）</label>' +
-          '<textarea class="bh-txt" id="c-resume" placeholder="点击上方读取 BOSS 简历或导入本地 PDF/Word 简历..."></textarea></div>' +
         '</div>' +
       '</div>';
 
@@ -560,13 +540,6 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     function setLog(msg) { logLine.textContent = msg; }
 
     cfgBtn.onclick = function() { drawer.classList.toggle('open'); };
-    root.querySelectorAll('.bh-tab').forEach(function(tab) {
-      tab.onclick = function() {
-        var target = tab.getAttribute('data-p');
-        root.querySelectorAll('.bh-tab').forEach(function(t) { t.classList.toggle('active', t === tab); });
-        root.querySelectorAll('.bh-pane').forEach(function(p) { p.classList.toggle('active', p.getAttribute('data-pane') === target); });
-      };
-    });
 
     // Hydrate form inputs
     $('#c-outsource').checked = cfg.filterOutsource;
@@ -577,6 +550,8 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     $('#c-autonext').checked = cfg.autoNextPage;
     $('#c-inc').value = cfg.includeKw;
     $('#bh-quick-inc').value = cfg.includeKw;
+    $('#bh-quick-ai').checked = cfg.aiFilterEnable;
+    $('#bh-quick-amap').checked = cfg.amapEnable;
     $('#bh-quick-inc').addEventListener('input', function() {
       $('#c-inc').value = $('#bh-quick-inc').value;
       syncCfgFromUi();
@@ -584,24 +559,13 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     $('#c-inc').addEventListener('input', function() {
       $('#bh-quick-inc').value = $('#c-inc').value;
     });
+    $('#bh-quick-ai').addEventListener('change', syncCfgFromUi);
+    $('#bh-quick-amap').addEventListener('change', syncCfgFromUi);
     $('#c-exc').value = cfg.excludeKw;
     $('#c-comp').value = cfg.excludeCompany;
     $('#c-sal').value = cfg.minSalaryK;
     $('#c-dmin').value = cfg.delayMinSec;
     $('#c-dmax').value = cfg.delayMaxSec;
-    $('#c-amap-en').checked = cfg.amapEnable;
-    $('#c-amap-key').value = cfg.amapKey;
-    $('#c-amap-orig').value = cfg.amapOrigin;
-    $('#c-amap-city').value = cfg.amapCity;
-    $('#c-amap-mode').value = cfg.amapMode;
-    $('#c-amap-km').value = cfg.amapMaxStraightKm;
-    $('#c-amap-min').value = cfg.amapMaxMinutes;
-    $('#c-ai-en').checked = cfg.aiFilterEnable;
-    $('#c-ai-url').value = cfg.aiBaseUrl;
-    $('#c-ai-key').value = cfg.aiApiKey;
-    $('#c-ai-model').value = cfg.aiModel;
-    $('#c-ai-score').value = cfg.aiMinScore;
-    $('#c-resume').value = localStorage.getItem(RESUME_KEY) || '';
 
     function syncCfgFromUi() {
       cfg.filterOutsource = $('#c-outsource').checked;
@@ -616,106 +580,25 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       cfg.minSalaryK = parseInt($('#c-sal').value, 10) || 0;
       cfg.delayMinSec = Math.max(2, parseInt($('#c-dmin').value, 10) || 3);
       cfg.delayMaxSec = Math.max(cfg.delayMinSec, parseInt($('#c-dmax').value, 10) || 6);
-      cfg.amapEnable = $('#c-amap-en').checked;
-      cfg.amapKey = $('#c-amap-key').value.trim();
-      cfg.amapOrigin = $('#c-amap-orig').value.trim();
-      cfg.amapCity = $('#c-amap-city').value.trim() || '北京';
-      cfg.amapMode = $('#c-amap-mode').value || 'transit';
-      cfg.amapMaxStraightKm = parseInt($('#c-amap-km').value, 10) || 25;
-      cfg.amapMaxMinutes = parseInt($('#c-amap-min').value, 10) || 60;
-      cfg.aiFilterEnable = $('#c-ai-en').checked;
-      cfg.aiBaseUrl = $('#c-ai-url').value.trim();
-      cfg.aiApiKey = $('#c-ai-key').value.trim();
-      cfg.aiModel = $('#c-ai-model').value.trim();
-      cfg.aiMinScore = parseInt($('#c-ai-score').value, 10) || 70;
+      cfg.aiFilterEnable = $('#bh-quick-ai').checked;
+      cfg.amapEnable = $('#bh-quick-amap').checked;
       localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
-      localStorage.setItem(RESUME_KEY, $('#c-resume').value || '');
-      saveModelToHost();
     }
 
     drawer.addEventListener('change', syncCfgFromUi);
     drawer.addEventListener('input', syncCfgFromUi);
-    $('#c-resume').addEventListener('blur', syncCfgFromUi);
-    saveModelToHost();
 
-    $('#p-sync-resume').onclick = async function() {
-      var btn = $('#p-sync-resume');
-      btn.disabled = true;
-      btn.textContent = '⏳ 正在读取...';
-      setLog('正在从 BOSS 直聘读取简历...');
-      await window.__BH_FETCH_BOSS_RESUME__();
-      btn.disabled = false;
-      btn.textContent = '🔄 读取 BOSS 简历';
-    };
-    $('#p-import-resume').onclick = function() {
-      setLog('请选择本地 PDF / DOCX / TXT 附件简历...');
-      postIpc({ kind: 'resume:import-local' });
-    };
-
-    $('#p-test-ai').onclick = async function() {
-      syncCfgFromUi();
-      if (!cfg.aiApiKey && cfg.aiProvider !== 'ollama') {
-        setLog('⚠️ 请先填写 API Key 再测试连接');
-        return;
-      }
-      var btn = $('#p-test-ai');
-      btn.disabled = true;
-      btn.textContent = '⏳ 测试中...';
-      setLog('正在测试 AI 模型连接：' + cfg.aiModel);
-      var res = await callHost('ai:quick-assist', {
-        mode: 'score',
-        platform: '连接测试',
-        pageTitle: '前端开发工程师',
-        jdText: '熟悉 Vue/React/TypeScript，负责 Web 前端开发。'
-      }, 25000);
-      btn.disabled = false;
-      btn.textContent = '🔌 测试连接';
-      if (res && res.ok) {
-        setLog('✅ AI 连接正常：' + String(res.text || '').replace(/\s+/g, ' ').slice(0, 48));
-      } else {
-        setLog('❌ AI 连接失败：' + ((res && (res.text || res.error)) || '请检查地址与 Key'));
-      }
-    };
-
-    $('#p-ds').onclick = function() {
-      cfg.aiProvider = 'deepseek';
-      $('#c-ai-url').value = 'https://api.deepseek.com';
-      $('#c-ai-model').value = 'deepseek-chat';
-      syncCfgFromUi();
-      setLog('已切换 DeepSeek 预设 (deepseek-chat)');
-    };
-    $('#p-db').onclick = function() {
-      cfg.aiProvider = 'doubao';
-      $('#c-ai-url').value = 'https://ark.cn-beijing.volces.com/api/v3';
-      $('#c-ai-model').value = 'doubao-seed-2-0-lite-260215';
-      syncCfgFromUi();
-      setLog('已切换豆包方舟预设');
-    };
-    $('#p-ol').onclick = function() {
-      cfg.aiProvider = 'ollama';
-      $('#c-ai-url').value = 'http://127.0.0.1:11434/v1';
-      $('#c-ai-model').value = 'qwen2.5:7b';
-      syncCfgFromUi();
-      setLog('已切换本地 Ollama 预设');
-    };
-
-    // One-click AI Tailored A4 PDF Resume
+    // One-click AI Tailored A4 PDF Resume (uses global master resume stored in AI Center)
     pdfBtn.onclick = async function() {
       syncCfgFromUi();
-      var baseResume = ($('#c-resume').value || '').trim();
-      if (baseResume.length < 20) {
-        drawer.classList.add('open');
-        root.querySelector('.bh-tab[data-p="resume"]').click();
-        setLog('请先在“我的原始简历”标签页粘贴您的简历内容');
-        return;
-      }
+      var baseResume = (localStorage.getItem(RESUME_KEY) || '').trim();
       var detail = getActiveDetailInfo();
       if (!detail.desc || detail.desc.length < 10) {
         setLog('请先在左侧点击选中一个岗位以加载职位描述');
         return;
       }
       pdfBtn.disabled = true;
-      pdfBtn.textContent = '⏳ AI 正在定制并生成 PDF...';
+      pdfBtn.textContent = '⏳ 正在定制 PDF...';
       setLog('正在为 ' + (detail.company || '目标公司') + ' · ' + detail.title + ' 定制简历...');
       var res = await callHost('ai:tailor-pdf', {
         company: detail.company,
@@ -724,13 +607,13 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         baseResume: baseResume
       }, 120000);
       pdfBtn.disabled = false;
-      pdfBtn.textContent = '📄 定制当前岗位 PDF 简历';
+      pdfBtn.textContent = '📄 定制当前岗 PDF';
       if (res && res.success) {
         setLog('✅ 定制 PDF 已保存：' + (res.filePath || '成功'));
       } else if (res && res.canceled) {
         setLog('已取消保存 PDF');
       } else {
-        setLog('❌ 定制简历失败：' + ((res && res.error) || '未知错误'));
+        setLog('❌ 定制简历失败：' + ((res && res.error) || '请先在顶部「🤖 AI / 高德」导入主简历并配置 AI Key'));
       }
     };
 

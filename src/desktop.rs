@@ -18,12 +18,13 @@ use tao::platform::windows::WindowExtWindows;
 #[cfg(target_os = "windows")]
 use wry::WebViewBuilderExtWindows;
 
+use crate::ai_center::{format_ai_center_render_js, AiCenterIpcMessage, AI_CENTER_HTML};
 use crate::ai_proxy::{
     diagnose_ai_models, execute_ai_quick_assist, execute_streaming_ai_fetch,
     generate_tailored_resume_html, optimize_resume_from_jd_stats, AiQuickAssistRequest,
     AiTailorResumeRequest,
 };
-use crate::amap::AmapService;
+use crate::amap::{AmapCommuteRequest, AmapService};
 use crate::app_settings::{AppSettings, DeliveryLedger, ProxyMode};
 use crate::backup::{
     default_app_data_dir, default_backup_filename, export_backup_zip, restore_backup_zip,
@@ -99,6 +100,8 @@ pub enum UserEvent {
     },
     /// Dashboard panel IPC action
     DashboardAction(DashboardIpcMessage),
+    /// AI & Amap Center panel IPC action
+    AiCenterAction(AiCenterIpcMessage),
     /// RemoteHub (GitHub / V2EX / RemoteOK) panel IPC action
     RemoteHubAction(RemoteHubIpcMessage),
     /// BOSS WebView finished fetching online resume
@@ -440,11 +443,18 @@ pub fn run_desktop_app() -> Result<()> {
                         let _ = proxy_clone.send_event(UserEvent::EvaluateMainJs(js));
                     });
                 }
-                IpcRequest::AiTailorPdf(tailor_req) => {
+                IpcRequest::AiTailorPdf(mut tailor_req) => {
                     let st = ipc_storage.clone();
                     let client = ipc_http_client.clone();
                     let proxy_clone = ipc_proxy.clone();
                     thread::spawn(move || {
+                        if tailor_req.base_resume.trim().len() < 20 {
+                            if let Ok(val) = st.storage_get("local:base-resume", None) {
+                                if let Some(saved) = val.as_str() {
+                                    tailor_req.base_resume = saved.to_string();
+                                }
+                            }
+                        }
                         let req_id_json = serde_json::to_string(&tailor_req.request_id)
                             .unwrap_or_else(|_| "\"\"".to_string());
                         let result = match generate_tailored_resume_html(&st, &client, &tailor_req) {
@@ -688,6 +698,21 @@ pub fn run_desktop_app() -> Result<()> {
                             if let Ok(wv) = dash_builder.build_as_child(&main_window) {
                                 platform_webviews.insert(PlatformTab::Dashboard, wv);
                             }
+                        } else if target_tab == PlatformTab::AiCenter {
+                            let ac_proxy = proxy.clone();
+                            let ac_builder = WebViewBuilder::new_with_web_context(&mut main_web_context)
+                                .with_html(AI_CENTER_HTML)
+                                .with_bounds(content_bounds(cur_width, cur_height))
+                                .with_ipc_handler(move |req| {
+                                    if let Ok(msg) = serde_json::from_str::<AiCenterIpcMessage>(req.body()) {
+                                        let _ = ac_proxy.send_event(UserEvent::AiCenterAction(msg));
+                                    }
+                                });
+                            #[cfg(target_os = "windows")]
+                            let ac_builder = ac_builder.with_additional_browser_args(&browser_args);
+                            if let Ok(wv) = ac_builder.build_as_child(&main_window) {
+                                platform_webviews.insert(PlatformTab::AiCenter, wv);
+                            }
                         } else if target_tab == PlatformTab::RemoteHub {
                             let rh_proxy = proxy.clone();
                             let rh_builder = WebViewBuilder::new_with_web_context(&mut main_web_context)
@@ -832,6 +857,8 @@ pub fn run_desktop_app() -> Result<()> {
                     let _ = tab_bar_webview.evaluate_script(&sync_js);
                     if target_tab == PlatformTab::Dashboard {
                         let _ = proxy.send_event(UserEvent::DashboardAction(DashboardIpcMessage::Refresh));
+                    } else if target_tab == PlatformTab::AiCenter {
+                        let _ = proxy.send_event(UserEvent::AiCenterAction(AiCenterIpcMessage::Refresh));
                     } else {
                         let _ = proxy.send_event(UserEvent::BroadcastRuntimeConfig);
                     }
@@ -1528,6 +1555,172 @@ pub fn run_desktop_app() -> Result<()> {
                         });
                     }
                 },
+                UserEvent::AiCenterAction(msg) => match msg {
+                    AiCenterIpcMessage::Refresh => {
+                        if let Some(ac_wv) = platform_webviews.get(&PlatformTab::AiCenter) {
+                            let detected = detect_system_proxy().map(|c| c.raw_server);
+                            let mut snap = ledger.snapshot(&app_settings, detected);
+                            if let Ok(val) = storage.storage_get("local:base-resume", None) {
+                                if let Some(s) = val.as_str() {
+                                    snap.saved_resume = s.to_string();
+                                }
+                            }
+                            let js = format_ai_center_render_js(&snap);
+                            let _ = ac_wv.evaluate_script(&js);
+                        }
+                    }
+                    AiCenterIpcMessage::SaveAiConfig { config } => {
+                        app_settings.ai = config.clone();
+                        app_settings.save_to(&AppSettings::default_file_path());
+                        let entry = serde_json::json!([{
+                            "key": "default",
+                            "name": config.provider,
+                            "data": {
+                                "provider": config.provider,
+                                "base_url": config.base_url,
+                                "api_key": config.api_key,
+                                "model": config.model
+                            }
+                        }]);
+                        let _ = storage.storage_set("local:conf-model", entry);
+                        let _ = storage.flush();
+                        let _ = proxy.send_event(UserEvent::BroadcastRuntimeConfig);
+                    }
+                    AiCenterIpcMessage::TestAiConnection { config } => {
+                        app_settings.ai = config.clone();
+                        app_settings.save_to(&AppSettings::default_file_path());
+                        let entry = serde_json::json!([{
+                            "key": "default",
+                            "name": config.provider,
+                            "data": {
+                                "provider": config.provider,
+                                "base_url": config.base_url,
+                                "api_key": config.api_key,
+                                "model": config.model
+                            }
+                        }]);
+                        let _ = storage.storage_set("local:conf-model", entry);
+                        let _ = storage.flush();
+
+                        let st = storage.clone();
+                        let client = diag_http_client.clone();
+                        let proxy_clone = proxy.clone();
+                        thread::spawn(move || {
+                            let req = AiQuickAssistRequest {
+                                request_id: "aic-test".to_string(),
+                                mode: "score".to_string(),
+                                platform: "连接测试".to_string(),
+                                page_title: "前端开发工程师".to_string(),
+                                jd_text: "熟悉 Vue / React / TypeScript，负责 Web 前端开发。".to_string(),
+                            };
+                            let (ok, text) = match execute_ai_quick_assist(&st, &client, &req) {
+                                Ok(reply) => (true, reply.chars().take(120).collect::<String>()),
+                                Err(err) => (false, err),
+                            };
+                            let t_json = serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".to_string());
+                            let js = format!("window.__BH_AIC_TEST_AI__ && window.__BH_AIC_TEST_AI__({ok}, {t_json});");
+                            let _ = proxy_clone.send_event(UserEvent::EvaluatePlatformJs(PlatformTab::AiCenter, js));
+                        });
+                    }
+                    AiCenterIpcMessage::SaveAmapConfig { config } => {
+                        app_settings.amap = config;
+                        app_settings.save_to(&AppSettings::default_file_path());
+                        let _ = proxy.send_event(UserEvent::BroadcastRuntimeConfig);
+                    }
+                    AiCenterIpcMessage::TestAmapCommute { config, destination } => {
+                        app_settings.amap = config.clone();
+                        app_settings.save_to(&AppSettings::default_file_path());
+                        let client = diag_http_client.clone();
+                        let amap = amap_service.clone();
+                        let proxy_clone = proxy.clone();
+                        thread::spawn(move || {
+                            let req = AmapCommuteRequest {
+                                request_id: "aic-amap-test".to_string(),
+                                api_key: config.api_key,
+                                origin: config.origin,
+                                destination,
+                                city: Some(config.city),
+                                mode: config.mode,
+                            };
+                            let res = amap.evaluate_commute(&client, &req);
+                            let ok = res.ok;
+                            let summary = if ok {
+                                format!(
+                                    "高德测算成功：直线 {} km，路线 {} km，通勤约 {} 分钟",
+                                    res.straight_km.map(|v| format!("{v:.1}")).unwrap_or_else(|| "-".to_string()),
+                                    res.route_km.map(|v| format!("{v:.1}")).unwrap_or_else(|| "-".to_string()),
+                                    res.commute_minutes.map(|v| v.to_string()).unwrap_or_else(|| "-".to_string()),
+                                )
+                            } else {
+                                res.error.unwrap_or_else(|| "高德通勤测算失败".to_string())
+                            };
+                            let s_json = serde_json::to_string(&summary).unwrap_or_else(|_| "\"\"".to_string());
+                            let js = format!("window.__BH_AIC_TEST_AMAP__ && window.__BH_AIC_TEST_AMAP__({ok}, {s_json});");
+                            let _ = proxy_clone.send_event(UserEvent::EvaluatePlatformJs(PlatformTab::AiCenter, js));
+                        });
+                    }
+                    AiCenterIpcMessage::SyncBossResume => {
+                        let _ = proxy.send_event(UserEvent::DashboardAction(DashboardIpcMessage::SyncBossResume));
+                    }
+                    AiCenterIpcMessage::ImportLocalResume => {
+                        let _ = proxy.send_event(UserEvent::DashboardAction(DashboardIpcMessage::ImportLocalResume));
+                    }
+                    AiCenterIpcMessage::SaveBaseResume { text } => {
+                        let _ = proxy.send_event(UserEvent::DashboardAction(DashboardIpcMessage::SaveBaseResume { text }));
+                    }
+                    AiCenterIpcMessage::OptimizeResume { base_resume } => {
+                        let st = storage.clone();
+                        let client = diag_http_client.clone();
+                        let ledger_clone = ledger.clone();
+                        let proxy_clone = proxy.clone();
+                        thread::spawn(move || {
+                            let (_cnt, brief) = ledger_clone.build_aggregated_jd_brief();
+                            let (ok, text) = match optimize_resume_from_jd_stats(&st, &client, &base_resume, &brief) {
+                                Ok(reply) => (true, reply),
+                                Err(err) => (false, err),
+                            };
+                            let t_json = serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".to_string());
+                            let js = format!("window.__BH_AIC_OPT_RESULT__ && window.__BH_AIC_OPT_RESULT__({ok}, {t_json});");
+                            let _ = proxy_clone.send_event(UserEvent::EvaluatePlatformJs(PlatformTab::AiCenter, js));
+                        });
+                    }
+                    AiCenterIpcMessage::ExportOptimizedPdf { base_resume } => {
+                        let st = storage.clone();
+                        let client = diag_http_client.clone();
+                        let ledger_clone = ledger.clone();
+                        let proxy_clone = proxy.clone();
+                        thread::spawn(move || {
+                            let (_cnt, brief) = ledger_clone.build_aggregated_jd_brief();
+                            let req = AiTailorResumeRequest {
+                                request_id: "aic-opt-pdf".to_string(),
+                                company: "高频目标岗位通用优化版".to_string(),
+                                job_title: "按已投递岗位统计优化".to_string(),
+                                jd_text: brief,
+                                base_resume,
+                            };
+                            let (ok, msg) = match generate_tailored_resume_html(&st, &client, &req) {
+                                Ok((html, default_file_name)) => {
+                                    let res = handle_save_pdf_with_picker(
+                                        PdfSaveRequest { html, file_name: Some(default_file_name) },
+                                        show_save_pdf_dialog,
+                                        render_html_to_pdf_file,
+                                    );
+                                    if res.success {
+                                        (true, format!("✅ 已生成优化版 A4 PDF 简历：\n{}", res.file_path.unwrap_or_default()))
+                                    } else if res.canceled == Some(true) {
+                                        (true, "已取消保存 PDF".to_string())
+                                    } else {
+                                        (false, res.error.unwrap_or_else(|| "生成 PDF 失败".to_string()))
+                                    }
+                                }
+                                Err(err) => (false, err),
+                            };
+                            let m_json = serde_json::to_string(&msg).unwrap_or_else(|_| "\"\"".to_string());
+                            let js = format!("window.__BH_AIC_OPT_RESULT__ && window.__BH_AIC_OPT_RESULT__({ok}, {m_json});");
+                            let _ = proxy_clone.send_event(UserEvent::EvaluatePlatformJs(PlatformTab::AiCenter, js));
+                        });
+                    }
+                },
                 UserEvent::BossResumeSynced { ok, text, error } => {
                     if ok && !text.trim().is_empty() {
                         let _ = storage.storage_set(
@@ -1542,11 +1735,11 @@ pub fn run_desktop_app() -> Result<()> {
                             let _ = proxy.send_event(UserEvent::EvaluateMainJs(boss_js));
                         }
                     }
+                    let text_json =
+                        serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".to_string());
+                    let err_json = serde_json::to_string(&error.unwrap_or_default())
+                        .unwrap_or_else(|_| "\"\"".to_string());
                     if platform_webviews.contains_key(&PlatformTab::Dashboard) {
-                        let text_json =
-                            serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".to_string());
-                        let err_json = serde_json::to_string(&error.unwrap_or_default())
-                            .unwrap_or_else(|_| "\"\"".to_string());
                         let js = format!(
                             "window.__BH_DASH_RESUME_SYNCED__ && window.__BH_DASH_RESUME_SYNCED__({ok}, {text_json}, {err_json});"
                         );
@@ -1555,11 +1748,20 @@ pub fn run_desktop_app() -> Result<()> {
                             js,
                         ));
                     }
+                    if platform_webviews.contains_key(&PlatformTab::AiCenter) {
+                        let js = format!(
+                            "window.__BH_AIC_RESUME_SYNCED__ && window.__BH_AIC_RESUME_SYNCED__({ok}, {text_json}, {err_json});"
+                        );
+                        let _ = proxy.send_event(UserEvent::EvaluatePlatformJs(
+                            PlatformTab::AiCenter,
+                            js,
+                        ));
+                    }
                 }
                 UserEvent::BroadcastRuntimeConfig => {
                     let snap = ledger.snapshot(&app_settings, None);
                     for (&tab, wv) in &platform_webviews {
-                        if tab == PlatformTab::Dashboard {
+                        if tab == PlatformTab::Dashboard || tab == PlatformTab::AiCenter {
                             continue;
                         }
                         let today_count = snap
@@ -1571,7 +1773,9 @@ pub fn run_desktop_app() -> Result<()> {
                             "customBlacklist": app_settings.custom_blacklist,
                             "appliedCompanies": snap.applied_companies,
                             "dailyLimit": app_settings.daily_limit_per_platform,
-                            "todayCount": today_count
+                            "todayCount": today_count,
+                            "aiMinScore": app_settings.ai.min_score,
+                            "amap": app_settings.amap
                         });
                         if let Ok(json_str) = serde_json::to_string(&payload) {
                             let js = format!(
