@@ -735,7 +735,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           setLog('⚠️ 触发安全验证已暂停');
           break;
         }
-        if (runtimeCfg.todayCount + sentCount >= runtimeCfg.dailyLimit) {
+        if (Math.max(runtimeCfg.todayCount, sentCount) >= runtimeCfg.dailyLimit) {
           setLog('✅ 已达到今日单平台投递上限 (' + runtimeCfg.dailyLimit + ')');
           break;
         }

@@ -468,7 +468,7 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
           batchStatus.textContent = '触发验证码已暂停';
           break;
         }
-        if (runtimeCfg.todayCount + totalClicked >= runtimeCfg.dailyLimit) {
+        if (Math.max(runtimeCfg.todayCount, totalClicked) >= runtimeCfg.dailyLimit) {
           batchStatus.textContent = '已达今日上限 (' + runtimeCfg.dailyLimit + ')';
           break;
         }
@@ -507,7 +507,7 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
             batchStatus.textContent = '触发验证码已暂停';
             break;
           }
-          if (runtimeCfg.todayCount + totalClicked >= runtimeCfg.dailyLimit) {
+          if (Math.max(runtimeCfg.todayCount, totalClicked) >= runtimeCfg.dailyLimit) {
             stopFlag = true;
             batchStatus.textContent = '已达今日上限 (' + runtimeCfg.dailyLimit + ')';
             break;
@@ -568,7 +568,7 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
             totalClicked++;
             if (!chkAi.checked) markCardAi(card, true, '✓ 已投递');
             postIpc({ kind: 'delivery:record', platform: platform.name, company: compName, jobTitle: jobTitle });
-            batchStatus.textContent = '已投 ' + totalClicked + ' · 跳过 ' + totalSkipped + '（今日 ' + (runtimeCfg.todayCount + totalClicked) + '/' + runtimeCfg.dailyLimit + '）';
+            batchStatus.textContent = '已投 ' + totalClicked + ' · 跳过 ' + totalSkipped + '（今日 ' + Math.max(runtimeCfg.todayCount, totalClicked) + '/' + runtimeCfg.dailyLimit + '）';
           } catch (_) {}
 
           if (j + 1 < cards.length && !stopFlag) {
