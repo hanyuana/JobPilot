@@ -374,13 +374,15 @@ pub fn execute_ai_quick_assist(
         .and_then(|arr| {
             arr.iter().find(|item| {
                 let d = item.get("data").unwrap_or(&Value::Null);
-                let ok_url = d.get("base_url").and_then(Value::as_str).map(|s| !s.trim().is_empty()).unwrap_or(false);
+                let url_str = d.get("base_url").and_then(Value::as_str).unwrap_or("").trim();
+                let ok_url = !url_str.is_empty();
+                let is_local = url_str.contains("127.0.0.1") || url_str.contains("localhost");
                 let ok_key = d.get("api_key").and_then(Value::as_str).map(|s| !s.trim().is_empty()).unwrap_or(false);
                 let ok_model = d.get("model").and_then(Value::as_str).map(|s| !s.trim().is_empty()).unwrap_or(false);
-                ok_url && ok_key && ok_model
+                ok_url && (ok_key || is_local) && ok_model
             })
         })
-        .ok_or_else(|| "尚未配置可用 AI 模型，请先在 BOSS 直聘页面配置 API Key。".to_string())?;
+        .ok_or_else(|| "尚未配置可用 AI 模型，请先在顶部「🤖 AI / 高德」中心配置 API Key 或本地 Magpie。".to_string())?;
 
     let data = active_model.get("data").unwrap_or(&Value::Null);
     let base_url = data
@@ -782,13 +784,15 @@ pub fn execute_ai_raw_prompt(
         .and_then(|arr| {
             arr.iter().find(|item| {
                 let d = item.get("data").unwrap_or(&Value::Null);
-                let ok_url = d.get("base_url").and_then(Value::as_str).map(|s| !s.trim().is_empty()).unwrap_or(false);
+                let url_str = d.get("base_url").and_then(Value::as_str).unwrap_or("").trim();
+                let ok_url = !url_str.is_empty();
+                let is_local = url_str.contains("127.0.0.1") || url_str.contains("localhost");
                 let ok_key = d.get("api_key").and_then(Value::as_str).map(|s| !s.trim().is_empty()).unwrap_or(false);
                 let ok_model = d.get("model").and_then(Value::as_str).map(|s| !s.trim().is_empty()).unwrap_or(false);
-                ok_url && ok_key && ok_model
+                ok_url && (ok_key || is_local) && ok_model
             })
         })
-        .ok_or_else(|| "尚未配置可用 AI 模型，请在面板的“AI 配置”中填写接口地址、API Key 和模型名。".to_string())?;
+        .ok_or_else(|| "尚未配置可用 AI 模型，请在顶部「🤖 AI / 高德」中心配置接口地址与模型名。".to_string())?;
 
     let data = active_model.get("data").unwrap_or(&Value::Null);
     let base_url = data.get("base_url").and_then(Value::as_str).unwrap_or("").trim().trim_end_matches('/');
@@ -826,6 +830,146 @@ pub fn execute_ai_raw_prompt(
         return Err("AI 未返回有效正文".to_string());
     }
     Ok(cleaned)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MagpieModelItem {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MagpieDiscoveryResult {
+    pub ok: bool,
+    pub online: bool,
+    pub base_url: String,
+    pub api_key: String,
+    pub models: Vec<MagpieModelItem>,
+    pub message: String,
+}
+
+/// Discovers local Magpie gateway URL, token, and all configured models
+/// (both from local Magpie agent config and live `GET /v1/models`).
+pub fn discover_local_magpie(http_client: &BackgroundHttpClient) -> MagpieDiscoveryResult {
+    let mut base_url = "http://127.0.0.1:3425/v1".to_string();
+    let mut api_key = String::new();
+    let mut models: Vec<MagpieModelItem> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    // 1. Read Magpie-generated local models.json if present (e.g. ~/.workbuddy/models.json)
+    if let Some(home) = dirs::home_dir() {
+        let candidates = [
+            home.join(".workbuddy").join("models.json"),
+            home.join(".workbuddy-ai").join("models.json"),
+        ];
+        for path in candidates {
+            let Ok(raw) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(&raw) else {
+                continue;
+            };
+            for item in arr {
+                let vendor = item.get("vendor").and_then(Value::as_str).unwrap_or("");
+                let url = item.get("url").and_then(Value::as_str).unwrap_or("");
+                if !vendor.eq_ignore_ascii_case("magpie") && !url.contains("127.0.0.1") {
+                    continue;
+                }
+                if !url.is_empty() {
+                    let trimmed = url
+                        .trim_end_matches("/chat/completions")
+                        .trim_end_matches('/');
+                    if !trimmed.is_empty() {
+                        base_url = trimmed.to_string();
+                    }
+                }
+                if api_key.is_empty() {
+                    if let Some(k) = item.get("apiKey").and_then(Value::as_str) {
+                        if !k.trim().is_empty() {
+                            api_key = k.trim().to_string();
+                        }
+                    }
+                }
+                if let Some(id) = item.get("id").and_then(Value::as_str) {
+                    let id_str = id.trim().to_string();
+                    if !id_str.is_empty() && seen.insert(id_str.clone()) {
+                        let name = item
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or(&id_str)
+                            .trim()
+                            .to_string();
+                        models.push(MagpieModelItem {
+                            id: id_str,
+                            label: name,
+                        });
+                    }
+                }
+            }
+            if !models.is_empty() {
+                break;
+            }
+        }
+    }
+
+    // 2. Probe live Magpie OpenAI-compatible `/models` endpoint (direct, no proxy)
+    let models_endpoint = format!("{}/models", base_url.trim_end_matches('/'));
+    let client = http_client.client_for_url(&models_endpoint);
+    let mut req = client.get(&models_endpoint).timeout(Duration::from_secs(4));
+    if !api_key.is_empty() {
+        req = req.header("Authorization", format!("Bearer {api_key}"));
+    }
+    let mut online = false;
+    if let Ok(resp) = req.send() {
+        if resp.status().is_success() {
+            online = true;
+            if let Ok(json) = resp.json::<Value>() {
+                if let Some(arr) = json.get("data").and_then(Value::as_array) {
+                    for item in arr {
+                        if let Some(id) = item.get("id").and_then(Value::as_str) {
+                            let id_str = id.trim().to_string();
+                            if !id_str.is_empty() && seen.insert(id_str.clone()) {
+                                models.push(MagpieModelItem {
+                                    label: id_str.clone(),
+                                    id: id_str,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let message = if online {
+        format!(
+            "已连接本地 Magpie 网关（{}），共发现 {} 个可用模型！",
+            base_url,
+            models.len()
+        )
+    } else if !models.is_empty() {
+        format!(
+            "已读取本地 Magpie 配置（{}，共 {} 个模型）。提示：当前网关未运行，请先打开本地 Magpie 再调用。",
+            base_url,
+            models.len()
+        )
+    } else {
+        format!(
+            "已切换为本地 Magpie 默认地址（{}），请先启动本机 Magpie 后再点「拉取模型」或「测试连接」。",
+            base_url
+        )
+    };
+
+    MagpieDiscoveryResult {
+        ok: online || !models.is_empty(),
+        online,
+        base_url,
+        api_key,
+        models,
+        message,
+    }
 }
 
 #[cfg(test)]

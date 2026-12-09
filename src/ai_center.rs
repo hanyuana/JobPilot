@@ -12,6 +12,7 @@ pub enum AiCenterIpcMessage {
     TestAiConnection {
         config: GlobalAiConfig,
     },
+    DiscoverMagpie,
     SaveAmapConfig {
         config: GlobalAmapConfig,
     },
@@ -124,10 +125,15 @@ pub const AI_CENTER_HTML: &str = r#"<!DOCTYPE html>
       <div class="sec-title">
         <span>🤖 全局 AI 模型配置</span>
         <div class="row">
+          <button class="btn btn-purple" id="p-magpie" style="padding:4px 9px;font-size:11.5px;">🐦 本地 Magpie</button>
           <button class="btn btn-ghost" id="p-ds" style="padding:4px 9px;font-size:11.5px;">DeepSeek</button>
           <button class="btn btn-ghost" id="p-db" style="padding:4px 9px;font-size:11.5px;">豆包</button>
           <button class="btn btn-ghost" id="p-ol" style="padding:4px 9px;font-size:11.5px;">Ollama</button>
         </div>
+      </div>
+      <div class="field" id="magpie-picker-row" style="display:none;">
+        <span class="label">🐦 已发现的本地 Magpie 模型（点击切换即自动填入）</span>
+        <select class="sel" id="magpie-model-sel"></select>
       </div>
       <div class="field">
         <span class="label">API 接口地址 (Base URL)</span>
@@ -259,6 +265,34 @@ pub const AI_CENTER_HTML: &str = r#"<!DOCTYPE html>
   }
 
   document.getElementById('btn-refresh').onclick = function() { post({ action: 'refresh' }); };
+  document.getElementById('p-magpie').onclick = function() {
+    aiProvider = 'magpie';
+    showBox('ai-status', '⏳ 正在自动探测本机 Magpie 网关与已配置模型...');
+    post({ action: 'discover_magpie' });
+  };
+  document.getElementById('magpie-model-sel').onchange = function() {
+    if (this.value) {
+      document.getElementById('ai-model').value = this.value;
+    }
+  };
+  window.__BH_AIC_MAGPIE_RESULT__ = function(res) {
+    if (!res) return;
+    if (res.baseUrl) document.getElementById('ai-url').value = res.baseUrl;
+    if (res.apiKey) document.getElementById('ai-key').value = res.apiKey;
+    var row = document.getElementById('magpie-picker-row');
+    var sel = document.getElementById('magpie-model-sel');
+    var models = Array.isArray(res.models) ? res.models : [];
+    if (models.length) {
+      row.style.display = 'flex';
+      sel.innerHTML = models.map(function(m) {
+        return '<option value="' + esc(m.id) + '">' + esc(m.label || m.id) + ' (' + esc(m.id) + ')</option>';
+      }).join('');
+      document.getElementById('ai-model').value = models[0].id;
+    } else {
+      row.style.display = 'none';
+    }
+    showBox('ai-status', (res.online ? '✅ ' : 'ℹ️ ') + (res.message || ''));
+  };
   document.getElementById('p-ds').onclick = function() {
     aiProvider = 'deepseek';
     document.getElementById('ai-url').value = 'https://api.deepseek.com';

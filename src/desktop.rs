@@ -18,7 +18,7 @@ use wry::WebViewBuilderExtWindows;
 
 use crate::ai_center::{format_ai_center_render_js, AiCenterIpcMessage, AI_CENTER_HTML};
 use crate::ai_proxy::{
-    diagnose_ai_models, execute_ai_quick_assist, execute_streaming_ai_fetch,
+    diagnose_ai_models, discover_local_magpie, execute_ai_quick_assist, execute_streaming_ai_fetch,
     generate_interview_prep, generate_tailored_resume_html, optimize_resume_from_jd_stats,
     AiQuickAssistRequest, AiTailorResumeRequest,
 };
@@ -1671,6 +1671,21 @@ pub fn run_desktop_app() -> Result<()> {
                             let t_json = serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".to_string());
                             let js = format!("window.__BH_AIC_TEST_AI__ && window.__BH_AIC_TEST_AI__({ok}, {t_json});");
                             let _ = proxy_clone.send_event(UserEvent::EvaluatePlatformJs(PlatformTab::AiCenter, js));
+                        });
+                    }
+                    AiCenterIpcMessage::DiscoverMagpie => {
+                        let client = diag_http_client.clone();
+                        let proxy_clone = proxy.clone();
+                        thread::spawn(move || {
+                            let res = discover_local_magpie(&client);
+                            let json = serde_json::to_string(&res).unwrap_or_else(|_| "{}".to_string());
+                            let js = format!(
+                                "window.__BH_AIC_MAGPIE_RESULT__ && window.__BH_AIC_MAGPIE_RESULT__({json});"
+                            );
+                            let _ = proxy_clone.send_event(UserEvent::EvaluatePlatformJs(
+                                PlatformTab::AiCenter,
+                                js,
+                            ));
                         });
                     }
                     AiCenterIpcMessage::SaveAmapConfig { config } => {
