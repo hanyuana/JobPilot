@@ -32,6 +32,8 @@ pub struct GlobalAiConfig {
     pub model: String,
     #[serde(default = "default_ai_min_score")]
     pub min_score: u32,
+    #[serde(default)]
+    pub preference_prompt: String,
 }
 
 fn default_ai_provider() -> String {
@@ -55,6 +57,7 @@ impl Default for GlobalAiConfig {
             api_key: String::new(),
             model: default_ai_model(),
             min_score: default_ai_min_score(),
+            preference_prompt: String::new(),
         }
     }
 }

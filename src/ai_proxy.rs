@@ -405,21 +405,43 @@ pub fn execute_ai_quick_assist(
         return Err("当前页面未提取到足够的岗位文本，请先点开具体职位详情页再试。".to_string());
     }
 
+    let pref: String = storage
+        .storage_get("local:ai-preference", None)
+        .ok()
+        .and_then(|v| v.as_str().map(String::from))
+        .unwrap_or_default();
+    let resume_brief: String = storage
+        .storage_get("local:base-resume", None)
+        .ok()
+        .and_then(|v| v.as_str().map(|s| s.chars().take(1500).collect()))
+        .unwrap_or_default();
+
+    let pref_block = if pref.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\n【求职者红线与偏好（请严格把关）】\n{}\n", pref.trim())
+    };
+    let resume_block = if resume_brief.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\n【求职者真实背景摘要】\n{}\n", resume_brief.trim())
+    };
+
     let prompt = if req.mode == "greet" {
         format!(
-            "你是专业求职沟通助手。请根据以下【{}】岗位信息，写一条自然、真诚、具体的首次打招呼语。\n\
-             要求：60-110 字；称呼对方“您好”；点出岗位方向与核心技能匹配点；表达进一步沟通意愿；不要写“贵司”，不要输出引号或标题。\n\
-             页面标题：{}\n岗位信息：\n{}",
-            req.platform, req.page_title, jd_snippet
+            "你是专业求职沟通助手。请根据以下【{}】岗位信息与求职者真实背景，写一条自然、真诚、具体的首次打招呼语。\n\
+             要求：60-110 字；称呼对方“您好”（英文岗位则写专业英文开场白）；挑出求职者最匹配该 JD 的 1-2 个真实亮点，绝不虚构；不要写“贵司”，不要输出引号或标题。\n\
+             页面标题：{}\n岗位信息：\n{}{}{}",
+            req.platform, req.page_title, jd_snippet, pref_block, resume_block
         )
     } else {
         format!(
-            "你是资深求职顾问。请快速分析以下【{}】岗位信息，用简洁中文给出：\n\
-             1. 综合建议（推荐投递 / 谨慎 / 不建议，并给 0-100 分）\n\
-             2. 核心技能要求（3-5 点）\n\
-             3. 潜在风险（是否疑似外包/驻场/短期/薪资虚标/加班严重）\n\
-             页面标题：{}\n岗位信息：\n{}",
-            req.platform, req.page_title, jd_snippet
+            "你是资深求职顾问。请结合求职者真实背景与红线偏好，快速分析以下【{}】岗位信息，用简洁中文给出：\n\
+             1. 综合建议（推荐投递 / 谨慎 / 不建议，并给 0-100 分，若触碰红线直接低于 50 分）\n\
+             2. 核心技能要求与匹配度（3-4 点）\n\
+             3. 潜在风险（是否疑似外包/驻场/短期/薪资虚标/单休加班）\n\
+             页面标题：{}\n岗位信息：\n{}{}{}",
+            req.platform, req.page_title, jd_snippet, pref_block, resume_block
         )
     };
 
@@ -703,6 +725,41 @@ pub fn optimize_resume_from_jd_stats(
             三、核心项目经历优化示例（挑出 2-3 条关键经历，给出【原表述 → 优化后表述】对比）\n\
             四、投递策略建议（2 条针对性建议）\n\n\
          {jd_snip}\n\n【求职者原始简历】\n{resume_snip}"
+    );
+    execute_ai_raw_prompt(storage, http_client, &prompt)
+}
+
+/// Generates targeted interview prep questions & answer outlines for a specific applied company & JD.
+pub fn generate_interview_prep(
+    storage: &ExtensionStorage,
+    http_client: &BackgroundHttpClient,
+    company: &str,
+    job_title: &str,
+    job_desc: &str,
+) -> Result<String, String> {
+    let resume: String = storage
+        .storage_get("local:base-resume", None)
+        .ok()
+        .and_then(|v| v.as_str().map(|s| s.chars().take(4500).collect()))
+        .unwrap_or_default();
+    let jd_snip: String = job_desc.chars().take(3500).collect();
+    let prompt = format!(
+        "你是大厂资深技术面试官。请针对以下【目标公司与岗位】和【求职者真实简历】，生成一份高命中率的《针对性面试押题与答题思路》。\n\
+         输出格式（简洁实用，中文）：\n\
+         一、核心技术深挖题（4-5 题，紧扣该岗位 JD 要求，每题附简要高分答题要点）\n\
+         二、简历项目追问预测（2-3 题，基于求职者简历中最可能被深挖的点，给出 STAR 应答策略）\n\
+         三、反问面试官建议（2 个体现专业度的好问题）\n\n\
+         目标公司：{company}\n目标岗位：{job_title}\n岗位要求(JD)：\n{}\n\n求职者简历：\n{}",
+        if jd_snip.trim().is_empty() {
+            "（该记录未保存完整 JD，请按该岗位行业常见核心要求出题）"
+        } else {
+            &jd_snip
+        },
+        if resume.trim().is_empty() {
+            "（暂未导入主简历，请给出通用高分答题框架）"
+        } else {
+            &resume
+        }
     );
     execute_ai_raw_prompt(storage, http_client, &prompt)
 }

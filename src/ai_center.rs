@@ -147,6 +147,10 @@ pub const AI_CENTER_HTML: &str = r#"<!DOCTYPE html>
           <input class="inp" type="number" id="ai-min" min="1" max="100" value="70">
         </div>
       </div>
+      <div class="field">
+        <span class="label">个人求职偏好 / 红线（AI 筛岗打分与写招呼语时自动把关）</span>
+        <input class="inp" id="ai-pref" placeholder="如：拒绝单休和大小周、拒绝驻场外包、偏好 AI 应用与前端工程化、不接受长期出差">
+      </div>
       <div class="row">
         <button class="btn btn-primary" id="btn-save-ai">💾 保存并同步全平台</button>
         <button class="btn btn-ghost" id="btn-test-ai">🔌 测试 AI 连接</button>
@@ -238,7 +242,8 @@ pub const AI_CENTER_HTML: &str = r#"<!DOCTYPE html>
       baseUrl: (document.getElementById('ai-url').value || '').trim(),
       apiKey: (document.getElementById('ai-key').value || '').trim(),
       model: (document.getElementById('ai-model').value || '').trim(),
-      minScore: parseInt(document.getElementById('ai-min').value, 10) || 70
+      minScore: parseInt(document.getElementById('ai-min').value, 10) || 70,
+      preferencePrompt: (document.getElementById('ai-pref').value || '').trim()
     };
   }
   function readAmapConfig() {
@@ -332,6 +337,7 @@ pub const AI_CENTER_HTML: &str = r#"<!DOCTYPE html>
     document.getElementById('ai-key').value = ai.apiKey || '';
     document.getElementById('ai-model').value = ai.model || 'deepseek-chat';
     document.getElementById('ai-min').value = ai.minScore || 70;
+    document.getElementById('ai-pref').value = ai.preferencePrompt || '';
 
     document.getElementById('amap-en').checked = !!amap.enabled;
     document.getElementById('amap-key').value = amap.apiKey || '';

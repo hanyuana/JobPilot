@@ -24,6 +24,19 @@ pub enum DashboardIpcMessage {
         #[serde(default)]
         text: String,
     },
+    ExportBackup,
+    RestoreBackup,
+    OpenDataDir,
+    CreateShortcut,
+    InterviewPrep {
+        idx: usize,
+        #[serde(default)]
+        company: String,
+        #[serde(rename = "jobTitle", default)]
+        job_title: String,
+        #[serde(rename = "jobDesc", default)]
+        job_desc: String,
+    },
 }
 
 pub fn format_dashboard_render_js(snapshot: &DashboardSnapshot) -> String {
@@ -145,9 +158,13 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
       <div class="title">求职总览与全局设置</div>
       <div class="subtitle" id="sub-line">跨 6 大招聘平台统一投递统计、公司去重与实时配置中心 · 全局老板键：Alt + Shift + B</div>
     </div>
-    <div style="display:flex;gap:8px;">
-      <button class="btn btn-ghost" id="btn-refresh">刷新统计</button>
-      <button class="btn btn-ghost" id="btn-clear">清空今日记录</button>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button class="btn btn-ghost" id="btn-refresh">↻ 刷新统计</button>
+      <button class="btn btn-ghost" id="btn-backup-export">💾 导出备份</button>
+      <button class="btn btn-ghost" id="btn-backup-restore">♻️ 恢复备份</button>
+      <button class="btn btn-ghost" id="btn-open-data">📂 数据目录</button>
+      <button class="btn btn-ghost" id="btn-shortcut">🖥️ 桌面快捷方式</button>
+      <button class="btn btn-ghost" id="btn-clear">清空今日</button>
     </div>
   </div>
 
@@ -304,6 +321,10 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
   }
 
   document.getElementById('btn-refresh').onclick = function() { post({ action: 'refresh' }); };
+  document.getElementById('btn-backup-export').onclick = function() { post({ action: 'export_backup' }); };
+  document.getElementById('btn-backup-restore').onclick = function() { post({ action: 'restore_backup' }); };
+  document.getElementById('btn-open-data').onclick = function() { post({ action: 'open_data_dir' }); };
+  document.getElementById('btn-shortcut').onclick = function() { post({ action: 'create_shortcut' }); };
   document.getElementById('btn-clear').onclick = function() { post({ action: 'clear_today' }); };
   document.getElementById('btn-save').onclick = function() {
     var rawList = document.getElementById('txt-blacklist').value || '';
@@ -509,15 +530,19 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
       tbody.innerHTML = '<tr><td colspan="4" class="empty">暂无匹配的投递记录</td></tr>';
       return;
     }
+    window.__BH_FILTERED_RECS__ = filtered;
     tbody.innerHTML = filtered.map(function(r, idx) {
       var dt = r.timestampMs ? new Date(r.timestampMs).toLocaleTimeString('zh-CN', { hour12: false }) : '';
       var compCell = esc(r.company || '-') + (r._cnt && r._cnt > 1 ? ' <span class="badge">投递 ' + r._cnt + ' 次</span>' : '');
       var hasJd = r.jobDesc && r.jobDesc.trim().length > 0;
       var jobCell = esc(r.jobTitle || '-') +
-        (hasJd ? '<a class="jd-link" data-jd="' + idx + '">查看要求</a><div class="jd-box" id="jd-box-' + idx + '">' + esc(r.jobDesc) + '</div>' : '');
+        (hasJd ? '<a class="jd-link" data-jd="' + idx + '">查看要求</a>' : '') +
+        '<a class="jd-link" style="color:#7c3aed;" data-prep="' + idx + '">🎯 面试押题</a>' +
+        (hasJd ? '<div class="jd-box" id="jd-box-' + idx + '">' + esc(r.jobDesc) + '</div>' : '') +
+        '<div class="jd-box" id="prep-box-' + idx + '" style="background:#f5f3ff;border:1px solid #ddd6fe;"></div>';
       return '<tr><td>' + esc(r.date + ' ' + dt) + '</td><td><span class="badge">' + esc(r.platform) + '</span></td><td>' + compCell + '</td><td>' + jobCell + '</td></tr>';
     }).join('');
-    tbody.querySelectorAll('.jd-link').forEach(function(a) {
+    tbody.querySelectorAll('.jd-link[data-jd]').forEach(function(a) {
       a.onclick = function() {
         var box = document.getElementById('jd-box-' + a.getAttribute('data-jd'));
         if (box) {
@@ -526,7 +551,25 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
         }
       };
     });
+    tbody.querySelectorAll('.jd-link[data-prep]').forEach(function(a) {
+      a.onclick = function() {
+        var idx = parseInt(a.getAttribute('data-prep'), 10);
+        var r = (window.__BH_FILTERED_RECS__ || [])[idx];
+        var box = document.getElementById('prep-box-' + idx);
+        if (!r || !box) return;
+        box.classList.add('open');
+        box.textContent = '⏳ AI 正在结合该公司 JD 与您的主简历生成针对性面试押题...';
+        post({ action: 'interview_prep', idx: idx, company: r.company || '', jobTitle: r.jobTitle || '', jobDesc: r.jobDesc || '' });
+      };
+    });
   }
+
+  window.__BH_DASH_INTERVIEW_PREP__ = function(idx, ok, text) {
+    var box = document.getElementById('prep-box-' + idx);
+    if (!box) return;
+    box.classList.add('open');
+    box.textContent = ok ? text : ('❌ ' + text);
+  };
 
   document.getElementById('rec-search').addEventListener('input', renderRecordsTable);
   document.getElementById('rec-plat').addEventListener('change', renderRecordsTable);

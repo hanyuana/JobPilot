@@ -14,15 +14,13 @@ use tray_icon::{MouseButton, TrayIconBuilder, TrayIconEvent};
 use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder};
 
 #[cfg(target_os = "windows")]
-use tao::platform::windows::WindowExtWindows;
-#[cfg(target_os = "windows")]
 use wry::WebViewBuilderExtWindows;
 
 use crate::ai_center::{format_ai_center_render_js, AiCenterIpcMessage, AI_CENTER_HTML};
 use crate::ai_proxy::{
     diagnose_ai_models, execute_ai_quick_assist, execute_streaming_ai_fetch,
-    generate_tailored_resume_html, optimize_resume_from_jd_stats, AiQuickAssistRequest,
-    AiTailorResumeRequest,
+    generate_interview_prep, generate_tailored_resume_html, optimize_resume_from_jd_stats,
+    AiQuickAssistRequest, AiTailorResumeRequest,
 };
 use crate::amap::{AmapCommuteRequest, AmapService};
 use crate::app_settings::{AppSettings, DeliveryLedger, ProxyMode};
@@ -44,7 +42,7 @@ use crate::http_client::BackgroundHttpClient;
 use crate::image_store::ImageStore;
 use crate::installer::{create_desktop_shortcut_for_current_exe, export_editable_extension_dir};
 use crate::logger::RuntimeLogger;
-use crate::menu::{build_application_menu, build_tray_menu, AppMenuAction};
+use crate::menu::{build_tray_menu, AppMenuAction};
 use crate::multi_platform::MULTI_PLATFORM_HELPER_JS;
 use crate::notify::{play_alert_beep, send_windows_notification};
 use crate::pdf::{
@@ -227,8 +225,7 @@ pub fn run_desktop_app() -> Result<()> {
         let _ = boss_key_proxy.send_event(UserEvent::ToggleBossKey);
     });
 
-    // Forward muda menu events (both menu bar and tray context menu) into tao event loop
-    let menu = build_application_menu().context("创建应用菜单失败")?;
+    // Forward muda menu events (tray context menu) into tao event loop
     let menu_proxy = proxy.clone();
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
         if let Some(action) = AppMenuAction::from_menu_id(event.id().0.as_str()) {
@@ -268,9 +265,12 @@ pub fn run_desktop_app() -> Result<()> {
         .build(&event_loop)
         .context("创建主窗口失败")?;
 
-    #[cfg(target_os = "windows")]
-    {
-        let _ = unsafe { menu.init_for_hwnd(main_window.hwnd() as isize) };
+    // Top legacy Win32 menu bar intentionally removed in favor of the Apple HIG Tab Bar + Dashboard tools.
+    if !app_settings.ai.preference_prompt.trim().is_empty() {
+        let _ = storage.storage_set(
+            "local:ai-preference",
+            serde_json::Value::String(app_settings.ai.preference_prompt.clone()),
+        );
     }
 
     let main_window_id: WindowId = main_window.id();
@@ -1436,6 +1436,49 @@ pub fn run_desktop_app() -> Result<()> {
                         let _ = storage.storage_set("local:base-resume", serde_json::Value::String(text));
                         let _ = storage.flush();
                     }
+                    DashboardIpcMessage::ExportBackup => {
+                        let _ = proxy.send_event(UserEvent::MenuAction(AppMenuAction::ExportBackup));
+                    }
+                    DashboardIpcMessage::RestoreBackup => {
+                        let _ = proxy.send_event(UserEvent::MenuAction(AppMenuAction::RestoreBackup));
+                    }
+                    DashboardIpcMessage::OpenDataDir => {
+                        let _ = proxy.send_event(UserEvent::MenuAction(AppMenuAction::OpenDataDir));
+                    }
+                    DashboardIpcMessage::CreateShortcut => {
+                        let _ = proxy.send_event(UserEvent::MenuAction(AppMenuAction::CreateDesktopShortcut));
+                    }
+                    DashboardIpcMessage::InterviewPrep {
+                        idx,
+                        company,
+                        job_title,
+                        job_desc,
+                    } => {
+                        let st = storage.clone();
+                        let client = diag_http_client.clone();
+                        let proxy_clone = proxy.clone();
+                        thread::spawn(move || {
+                            let (ok, text) = match generate_interview_prep(
+                                &st,
+                                &client,
+                                &company,
+                                &job_title,
+                                &job_desc,
+                            ) {
+                                Ok(reply) => (true, reply),
+                                Err(err) => (false, err),
+                            };
+                            let t_json =
+                                serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".to_string());
+                            let js = format!(
+                                "window.__BH_DASH_INTERVIEW_PREP__ && window.__BH_DASH_INTERVIEW_PREP__({idx}, {ok}, {t_json});"
+                            );
+                            let _ = proxy_clone.send_event(UserEvent::EvaluatePlatformJs(
+                                PlatformTab::Dashboard,
+                                js,
+                            ));
+                        });
+                    }
                 },
                 UserEvent::RemoteHubAction(msg) => match msg {
                     RemoteHubIpcMessage::Search { query, source } => {
@@ -1583,6 +1626,10 @@ pub fn run_desktop_app() -> Result<()> {
                             }
                         }]);
                         let _ = storage.storage_set("local:conf-model", entry);
+                        let _ = storage.storage_set(
+                            "local:ai-preference",
+                            serde_json::Value::String(config.preference_prompt.clone()),
+                        );
                         let _ = storage.flush();
                         let _ = proxy.send_event(UserEvent::BroadcastRuntimeConfig);
                     }
@@ -1600,6 +1647,10 @@ pub fn run_desktop_app() -> Result<()> {
                             }
                         }]);
                         let _ = storage.storage_set("local:conf-model", entry);
+                        let _ = storage.storage_set(
+                            "local:ai-preference",
+                            serde_json::Value::String(config.preference_prompt.clone()),
+                        );
                         let _ = storage.flush();
 
                         let st = storage.clone();
