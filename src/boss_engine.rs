@@ -38,8 +38,8 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     excludeKw: '',
     excludeCompany: '',
     minSalaryK: 0,
-    delayMinSec: 8,
-    delayMaxSec: 15,
+    delayMinSec: 15,
+    delayMaxSec: 28,
     amapEnable: false,
     amapKey: '',
     amapOrigin: '',
@@ -492,13 +492,28 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     });
   }
 
+  function isBossJobListPage() {
+    var p = (location.pathname || '').toLowerCase();
+    return p.indexOf('/web/geek/job') !== -1 || p.indexOf('/web/geek/search') !== -1;
+  }
+
   function mountBossBar() {
-    if (!document.body || document.getElementById('bh-native-root')) return;
+    if (!document.body) return;
+    var existing = document.getElementById('bh-native-root');
+    if (!isBossJobListPage()) {
+      if (existing) existing.style.display = 'none';
+      document.body.style.paddingTop = '';
+      return;
+    }
+    if (existing) {
+      existing.style.display = '';
+      document.body.style.paddingTop = '62px';
+      return;
+    }
 
     var style = document.createElement('style');
     style.id = 'bh-native-style';
     style.textContent = [
-      'body{padding-top:62px!important;}',
       '#bh-native-root{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","Microsoft YaHei",sans-serif;position:fixed;top:6px;left:50%;transform:translateX(-50%);width:min(1184px,calc(100vw - 24px));z-index:2147483640;}',
       '.bh-bar{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:9px 14px;border-radius:12px;background:rgba(255,255,255,0.96);backdrop-filter:blur(18px);border:0.5px solid rgba(0,0,0,0.12);box-shadow:0 6px 24px rgba(15,23,42,0.12);}',
       '.bh-brand{font-weight:700;font-size:14px;color:#0f172a;display:inline-flex;align-items:center;gap:6px;margin-right:4px;}',
@@ -568,6 +583,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         '</div>' +
       '</div>';
 
+    document.body.style.paddingTop = '62px';
     document.body.appendChild(root);
 
     var $ = function(sel) { return root.querySelector(sel); };
@@ -1074,6 +1090,14 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
             }
           }
         }
+
+        // 拟人化阅读详情：轻滚一下 JD 区域并停留 1.5~2.8 秒再决定点击，降低风控概率
+        try {
+          var jdBox = document.querySelector('.job-detail-body,.job-detail-box');
+          if (jdBox) jdBox.scrollTop = Math.min(260, jdBox.scrollHeight / 3);
+        } catch (_) {}
+        await sleepInterruptible(1500 + Math.floor(Math.random() * 1300));
+        if (stopFlag) break;
 
         // 2. 点击「立即沟通」并通过 BOSS 官方 /friend/add 接口 + DOM 双重校验真实发送结果
         var beforeClickTs = Date.now();
