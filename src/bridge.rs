@@ -12,9 +12,8 @@ use crate::comctx::ComctxMessage;
 use crate::multi_platform::MULTI_PLATFORM_HELPER_JS;
 use crate::pdf::PdfSaveResult;
 
-const EMBEDDED_CONTENT_CSS: &str =
-    include_str!("../resources/extension/content-scripts/content.css");
-pub const EMBEDDED_ICON_PNG: &[u8] = include_bytes!("../resources/extension/icons/256.png");
+const EMBEDDED_CONTENT_CSS: &str = "";
+pub const EMBEDDED_ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
 pub const EMBEDDED_ICON_ICO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.ico"));
 
 /// Typed IPC messages sent from the WebView (`window.ipc.postMessage`) to the Rust host.
@@ -108,9 +107,17 @@ pub fn resolve_extension_dir() -> PathBuf {
     PathBuf::from("resources").join("extension")
 }
 
-/// Locates the application icon (`resources/extension/icons/256.png`).
+/// Locates the application icon (`assets/icon.png`).
 pub fn resolve_app_icon_path() -> PathBuf {
-    resolve_extension_dir().join("icons").join("256.png")
+    if let Ok(exe_path) = std::env::current_exe() {
+        if let Some(exe_dir) = exe_path.parent() {
+            let candidate = exe_dir.join("assets").join("icon.png");
+            if candidate.exists() {
+                return candidate;
+            }
+        }
+    }
+    PathBuf::from("assets").join("icon.png")
 }
 
 /// Lightweight extension bundle powered by the native Rust + JS engine (no 4.65 MB legacy bloat).

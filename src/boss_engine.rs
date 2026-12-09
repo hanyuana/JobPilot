@@ -495,7 +495,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     root.id = 'bh-native-root';
     root.innerHTML =
       '<div class="bh-bar">' +
-        '<span class="bh-brand"><span class="bh-dot"></span>BossHelper</span>' +
+        '<span class="bh-brand"><span class="bh-dot"></span>JobPilot</span>' +
         '<button type="button" id="bh-run-btn" class="bh-btn primary">▶ 开始自动投递</button>' +
         '<input type="text" id="bh-quick-inc" class="bh-inp" style="width:170px;padding:5px 8px;" placeholder="目标词: 如 前端开发" title="智能模糊匹配岗位关键词">' +
         '<label class="bh-chk" title="启用全局 AI 打分筛选（在顶部「🤖 AI / 高德」中心配置模型）"><input type="checkbox" id="bh-quick-ai"> AI筛选</label>' +

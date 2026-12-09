@@ -1,16 +1,16 @@
 [package]
-name = "boss-helper"
-version = "0.5.2"
+name = "job-pilot"
+version = "1.0.0"
 edition = "2021"
-authors = ["Ocyss and BossHelper contributors"]
-description = "BossHelper native Rust desktop shell & extension backend (refactored from Electron + Chrome MV2)"
+authors = ["hanyuana"]
+description = "JobPilot — 原生 Rust 跨平台 AI 求职导航与自动投递工作台"
 
 [lib]
-name = "boss_helper"
+name = "job_pilot"
 path = "src/lib.rs"
 
 [[bin]]
-name = "boss-helper"
+name = "job-pilot"
 path = "src/main.rs"
 
 [dependencies]

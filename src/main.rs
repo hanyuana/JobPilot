@@ -3,11 +3,11 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use boss_helper::desktop::run_desktop_app;
-use boss_helper::dialogs::show_message_box;
-use boss_helper::installer::{export_editable_extension_dir, install_application};
-use boss_helper::logger::RuntimeLogger;
-use boss_helper::single_instance::SingleInstanceLock;
+use job_pilot::desktop::run_desktop_app;
+use job_pilot::dialogs::show_message_box;
+use job_pilot::installer::{export_editable_extension_dir, install_application};
+use job_pilot::logger::RuntimeLogger;
+use job_pilot::single_instance::SingleInstanceLock;
 
 fn main() {
     let logger = RuntimeLogger::default_app_logger();
@@ -35,11 +35,10 @@ fn main() {
             Ok(installed_exe) => {
                 logger.log("installed", &installed_exe.to_string_lossy());
                 show_message_box(
-                    "BossHelper 安装完成",
+                    "JobPilot 安装完成",
                     &format!(
-                        "BossHelper 已成功安装到：\n{}\n\n• 已创建桌面与开始菜单快捷方式\n• 扩展热编辑目录：{}\\resources\\extension\n\n点击“确定”立即启动 BossHelper。",
-                        installed_exe.display(),
-                        installed_exe.parent().unwrap_or(std::path::Path::new("")).display()
+                        "JobPilot 已成功安装到：\n{}\n\n• 已创建桌面与开始菜单快捷方式\n\n点击“确定”立即启动 JobPilot。",
+                        installed_exe.display()
                     ),
                     false,
                 );
@@ -49,7 +48,7 @@ fn main() {
             Err(err) => {
                 let msg = format!("{err:#}");
                 logger.log("install-failed", &msg);
-                show_message_box("BossHelper 安装失败", &msg, true);
+                show_message_box("JobPilot 安装失败", &msg, true);
                 std::process::exit(1);
             }
         }
@@ -87,7 +86,7 @@ fn main() {
     if let Err(err) = run_desktop_app() {
         let msg = format!("{err:#}");
         logger.log("startup-failed", &msg);
-        show_message_box("BossHelper 启动失败", &msg, true);
+        show_message_box("JobPilot 启动失败", &msg, true);
         std::process::exit(1);
     }
 }

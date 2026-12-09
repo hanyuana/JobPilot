@@ -237,7 +237,7 @@ pub fn run_desktop_app() -> Result<()> {
     let tray_menu = build_tray_menu().context("创建系统托盘菜单失败")?;
     let mut tray_builder = TrayIconBuilder::new()
         .with_menu(Box::new(tray_menu))
-        .with_tooltip("BossHelper (右键菜单 / 双击显示主窗口)");
+        .with_tooltip("JobPilot (右键菜单 / 双击显示主窗口)");
     if let Some(tray_ico) = load_tray_icon() {
         tray_builder = tray_builder.with_icon(tray_ico);
     }
@@ -258,7 +258,7 @@ pub fn run_desktop_app() -> Result<()> {
 
     // Main window (restores last saved size, default 1440x920, min 1024x680)
     let main_window = WindowBuilder::new()
-        .with_title("BossHelper")
+        .with_title("JobPilot")
         .with_inner_size(LogicalSize::new(saved_win_state.width, saved_win_state.height))
         .with_min_inner_size(LogicalSize::new(1024.0, 680.0))
         .with_window_icon(app_icon.clone())
@@ -638,7 +638,7 @@ pub fn run_desktop_app() -> Result<()> {
                         if !has_notified_tray_hide {
                             has_notified_tray_hide = true;
                             send_windows_notification(
-                                "BossHelper 已隐藏到系统托盘",
+                                "JobPilot 已隐藏到系统托盘",
                                 "程序仍在后台运行，双击右下角托盘图标可恢复窗口，右键可彻底退出。",
                             );
                         }
@@ -1290,7 +1290,7 @@ pub fn run_desktop_app() -> Result<()> {
                         let ledger_clone = ledger.clone();
                         thread::spawn(move || {
                             let default_name = format!(
-                                "BossHelper-投递公司记录-{}.csv",
+                                "JobPilot-投递公司记录-{}.csv",
                                 chrono::Local::now().format("%Y%m%d")
                             );
                             if let Some(dest) = show_save_csv_dialog(&default_name) {

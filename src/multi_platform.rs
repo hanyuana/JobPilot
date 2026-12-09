@@ -247,7 +247,7 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
     var panel = document.createElement('div');
     panel.id = 'bh-mp-panel';
     panel.innerHTML =
-      '<div class="bh-mp-hdr"><span>⚡ BossHelper · ' + platform.name + ' AI 投递</span><button type="button" class="bh-mp-close" title="折叠">✕</button></div>' +
+      '<div class="bh-mp-hdr"><span>⚡ JobPilot · ' + platform.name + ' AI 投递</span><button type="button" class="bh-mp-close" title="折叠">✕</button></div>' +
       '<div class="bh-mp-body">' +
         '<div class="bh-mp-row"><label style="display:flex;align-items:center;gap:4px;cursor:pointer;font-size:12px;"><input id="bh-mp-outsource" type="checkbox"> 屏蔽外包/Free</label><label style="display:flex;align-items:center;gap:4px;cursor:pointer;font-size:12px;"><input id="bh-mp-autonext" type="checkbox" checked> 自动翻页</label><span id="bh-mp-stat" class="bh-mp-stat" style="margin-left:auto;"></span></div>' +
         '<div class="bh-mp-row"><label style="display:flex;align-items:center;gap:4px;cursor:pointer;font-size:12px;"><input id="bh-mp-ai-en" type="checkbox"> 🤖 AI筛选打分</label><span style="font-size:12px;color:#64748b;">最低分</span><input id="bh-mp-ai-min" class="bh-mp-input" type="number" min="1" max="100" value="65" style="flex:0 0 54px;min-width:54px;padding:3px 6px;"></div>' +

@@ -96,18 +96,18 @@ impl PlatformTab {
 
     pub fn window_title(self) -> &'static str {
         match self {
-            Self::Boss => "BossHelper",
-            Self::Liepin => "BossHelper - 猎聘",
-            Self::Zhaopin => "BossHelper - 智联招聘",
-            Self::Maimai => "BossHelper - 脉脉",
-            Self::Lagou => "BossHelper - 拉勾",
-            Self::LinkedIn => "BossHelper - 领英 LinkedIn",
-            Self::RemoteHub => "BossHelper - GitHub / 远程岗聚合",
-            Self::IGuopin => "BossHelper - 国聘",
-            Self::Yingjiesheng => "BossHelper - 应届生求职网",
-            Self::Job51 => "BossHelper - 前程无忧 51Job",
-            Self::AiCenter => "BossHelper - AI / 高德 / 简历中心",
-            Self::Dashboard => "BossHelper - 总览与台账",
+            Self::Boss => "JobPilot",
+            Self::Liepin => "JobPilot - 猎聘",
+            Self::Zhaopin => "JobPilot - 智联招聘",
+            Self::Maimai => "JobPilot - 脉脉",
+            Self::Lagou => "JobPilot - 拉勾",
+            Self::LinkedIn => "JobPilot - 领英 LinkedIn",
+            Self::RemoteHub => "JobPilot - GitHub / 远程岗聚合",
+            Self::IGuopin => "JobPilot - 国聘",
+            Self::Yingjiesheng => "JobPilot - 应届生求职网",
+            Self::Job51 => "JobPilot - 前程无忧 51Job",
+            Self::AiCenter => "JobPilot - AI / 高德 / 简历中心",
+            Self::Dashboard => "JobPilot - 总览与台账",
         }
     }
 
