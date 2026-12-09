@@ -96,6 +96,12 @@ pub enum UserEvent {
     },
     /// Dashboard panel IPC action
     DashboardAction(DashboardIpcMessage),
+    /// BOSS WebView finished fetching online resume
+    BossResumeSynced {
+        ok: bool,
+        text: String,
+        error: Option<String>,
+    },
     /// Pushes updated custom blacklist & applied companies to all open platform tabs
     BroadcastRuntimeConfig,
 }
@@ -484,6 +490,9 @@ pub fn run_desktop_app() -> Result<()> {
                         job_title,
                         job_desc,
                     });
+                }
+                IpcRequest::ResumeSynced { ok, text, error } => {
+                    let _ = ipc_proxy.send_event(UserEvent::BossResumeSynced { ok, text, error });
                 }
             }
         })
@@ -1139,7 +1148,12 @@ pub fn run_desktop_app() -> Result<()> {
                     DashboardIpcMessage::Refresh => {
                         if let Some(dash_wv) = platform_webviews.get(&PlatformTab::Dashboard) {
                             let detected = detect_system_proxy().map(|c| c.raw_server);
-                            let snap = ledger.snapshot(&app_settings, detected);
+                            let mut snap = ledger.snapshot(&app_settings, detected);
+                            if let Ok(val) = storage.storage_get("local:base-resume", None) {
+                                if let Some(s) = val.as_str() {
+                                    snap.saved_resume = s.to_string();
+                                }
+                            }
                             let js = format_dashboard_render_js(&snap);
                             let _ = dash_wv.evaluate_script(&js);
                         }
@@ -1285,7 +1299,37 @@ pub fn run_desktop_app() -> Result<()> {
                             ));
                         });
                     }
+                    DashboardIpcMessage::SyncBossResume => {
+                        let js = "window.__BH_FETCH_BOSS_RESUME__ && window.__BH_FETCH_BOSS_RESUME__();".to_string();
+                        let _ = proxy.send_event(UserEvent::EvaluateMainJs(js));
+                    }
+                    DashboardIpcMessage::SaveBaseResume { text } => {
+                        let _ = storage.storage_set("local:base-resume", serde_json::Value::String(text));
+                        let _ = storage.flush();
+                    }
                 },
+                UserEvent::BossResumeSynced { ok, text, error } => {
+                    if ok && !text.trim().is_empty() {
+                        let _ = storage.storage_set(
+                            "local:base-resume",
+                            serde_json::Value::String(text.clone()),
+                        );
+                        let _ = storage.flush();
+                    }
+                    if platform_webviews.contains_key(&PlatformTab::Dashboard) {
+                        let text_json =
+                            serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".to_string());
+                        let err_json = serde_json::to_string(&error.unwrap_or_default())
+                            .unwrap_or_else(|_| "\"\"".to_string());
+                        let js = format!(
+                            "window.__BH_DASH_RESUME_SYNCED__ && window.__BH_DASH_RESUME_SYNCED__({ok}, {text_json}, {err_json});"
+                        );
+                        let _ = proxy.send_event(UserEvent::EvaluatePlatformJs(
+                            PlatformTab::Dashboard,
+                            js,
+                        ));
+                    }
+                }
                 UserEvent::BroadcastRuntimeConfig => {
                     let snap = ledger.snapshot(&app_settings, None);
                     for (&tab, wv) in &platform_webviews {

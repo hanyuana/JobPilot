@@ -70,6 +70,14 @@ pub enum IpcRequest {
         #[serde(rename = "jobDesc", default)]
         job_desc: String,
     },
+    #[serde(rename = "boss:resume-synced")]
+    ResumeSynced {
+        ok: bool,
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        error: Option<String>,
+    },
 }
 
 /// Locates an external `resources/extension` directory if present next to the executable.

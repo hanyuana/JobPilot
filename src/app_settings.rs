@@ -113,6 +113,8 @@ pub struct DashboardSnapshot {
     pub applied_companies: Vec<String>,
     pub top_requirements: Vec<RequirementStat>,
     pub recent_records: Vec<DeliveryRecord>,
+    #[serde(default)]
+    pub saved_resume: String,
     pub settings: AppSettings,
     pub detected_proxy: Option<String>,
 }
@@ -364,6 +366,7 @@ impl DeliveryLedger {
             applied_companies,
             top_requirements,
             recent_records,
+            saved_resume: String::new(),
             settings: settings.clone(),
             detected_proxy,
         }

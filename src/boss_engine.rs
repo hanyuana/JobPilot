@@ -112,6 +112,104 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     if (typeof uiRefreshStat === 'function') uiRefreshStat();
   };
 
+  function formatBossResumeJson(zp) {
+    if (!zp || typeof zp !== 'object') return '';
+    var parts = [];
+    var base = zp.geekDetailInfo || zp.baseInfo || zp.userInfo || zp;
+    var name = base.name || base.geekName || '';
+    var gender = base.gender === 1 ? '男' : (base.gender === 2 ? '女' : '');
+    var age = base.ageDesc || base.age || '';
+    var workYears = base.workYearDesc || base.yearDesc || '';
+    var degree = base.degreeCategory || base.degreeName || '';
+    var header = [name, gender, age, workYears, degree].filter(Boolean).join(' | ');
+    if (header) parts.push('【基本信息】\n' + header);
+
+    var expects = zp.expectList || zp.userExpectList || zp.geekExpectList || [];
+    if (Array.isArray(expects) && expects.length) {
+      var expLines = expects.map(function(e) {
+        return [e.positionName || e.expectPosition, e.cityName || e.locationName, e.salaryDesc || ((e.lowSalary || '') + '-' + (e.highSalary || '') + 'K')].filter(Boolean).join(' · ');
+      }).filter(Boolean);
+      if (expLines.length) parts.push('【求职期望】\n' + expLines.join('\n'));
+    }
+
+    var adv = base.userDescription || zp.userDescription || (zp.advantage && zp.advantage.content) || zp.advantage || '';
+    if (typeof adv === 'string' && adv.trim()) parts.push('【个人优势】\n' + adv.trim());
+
+    var works = zp.workExpList || zp.geekWorkExpList || [];
+    if (Array.isArray(works) && works.length) {
+      var wLines = works.map(function(w) {
+        var title = [w.company || w.companyName, w.positionName || w.responsibility, [w.startDate, w.endDate || '至今'].filter(Boolean).join('-')].filter(Boolean).join(' | ');
+        var desc = (w.workDescription || w.performance || w.responsibilityDesc || '').trim();
+        return title + (desc ? '\n' + desc : '');
+      }).filter(Boolean);
+      if (wLines.length) parts.push('【工作经历】\n' + wLines.join('\n\n'));
+    }
+
+    var projs = zp.projectExpList || zp.geekProjectExpList || [];
+    if (Array.isArray(projs) && projs.length) {
+      var pLines = projs.map(function(p) {
+        var title = [p.name || p.projectName, p.roleName || p.role, [p.startDate, p.endDate || '至今'].filter(Boolean).join('-')].filter(Boolean).join(' | ');
+        var desc = [p.projectDescription || p.description, p.performance].filter(Boolean).join('\n').trim();
+        return title + (desc ? '\n' + desc : '');
+      }).filter(Boolean);
+      if (pLines.length) parts.push('【项目经历】\n' + pLines.join('\n\n'));
+    }
+
+    var edus = zp.eduExpList || zp.geekEduExpList || [];
+    if (Array.isArray(edus) && edus.length) {
+      var eLines = edus.map(function(e) {
+        return [e.school || e.schoolName, e.major, e.degreeName || e.degree, [e.startDate, e.endDate].filter(Boolean).join('-')].filter(Boolean).join(' | ');
+      }).filter(Boolean);
+      if (eLines.length) parts.push('【教育背景】\n' + eLines.join('\n'));
+    }
+    return parts.join('\n\n').trim();
+  }
+
+  window.__BH_FETCH_BOSS_RESUME__ = async function() {
+    try {
+      var endpoints = [
+        '/wapi/zpgeek/resume/detail.json',
+        '/wapi/zpgeek/resume/baseinfo.json',
+        '/wapi/zpgeek/geek/get/resume.json'
+      ];
+      var text = '';
+      for (var i = 0; i < endpoints.length; i++) {
+        try {
+          var res = await fetch(endpoints[i], { credentials: 'include' });
+          if (!res.ok) continue;
+          var json = await res.json();
+          if (json && json.code === 0 && json.zpData) {
+            var formatted = formatBossResumeJson(json.zpData);
+            if (formatted.length >= 20) {
+              text = formatted;
+              break;
+            }
+          }
+        } catch (_) {}
+      }
+      if (!text && /\/web\/geek\/resume/i.test(location.pathname || '')) {
+        var domNode = document.querySelector('.resume-box,.user-resume-box,.resume-detail-box,.page-resume-main');
+        var domText = ((domNode && domNode.innerText) || '').replace(/\n{3,}/g, '\n\n').trim();
+        if (domText.length >= 20) text = domText.slice(0, 8000);
+      }
+      if (text && text.length >= 20) {
+        localStorage.setItem(RESUME_KEY, text);
+        var ta = document.getElementById('c-resume');
+        if (ta) ta.value = text;
+        postIpc({ kind: 'boss:resume-synced', ok: true, text: text });
+      } else {
+        postIpc({
+          kind: 'boss:resume-synced',
+          ok: false,
+          text: '',
+          error: '未能自动读到 BOSS 在线简历（请确认已登录 BOSS 直聘，或先点顶部菜单「导航 → 我的简历」打开在线简历页后再试）'
+        });
+      }
+    } catch (err) {
+      postIpc({ kind: 'boss:resume-synced', ok: false, text: '', error: String(err && err.message || err) });
+    }
+  };
+
   function normCompany(s) {
     return String(s || '')
       .replace(/股份有限公司|有限责任公司|有限公司/g, '')
@@ -387,8 +485,9 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           '</div>' +
         '</div>' +
         '<div class="bh-pane" data-pane="resume">' +
-          '<div class="bh-field"><label>粘贴您的原始简历正文（本地安全存储，点击顶部“定制当前岗位 PDF 简历”时由 AI 严格基于真实经历生成 A4 PDF）</label>' +
-          '<textarea class="bh-txt" id="c-resume" placeholder="粘贴您的基本信息、核心技能、项目与工作经历、教育背景..."></textarea></div>' +
+          '<div class="bh-chk-row"><button type="button" class="bh-btn primary" id="p-sync-resume">🔄 一键读取 BOSS 在线简历</button><span style="font-size:12px;color:#6e6e73;">自动读取您的 BOSS 在线简历，与仪表盘同步</span></div>' +
+          '<div class="bh-field"><label>原始简历正文（本地安全存储，点击顶部“定制当前岗位 PDF 简历”时由 AI 严格基于真实经历生成 A4 PDF）</label>' +
+          '<textarea class="bh-txt" id="c-resume" placeholder="点击上方「一键读取 BOSS 在线简历」或手动粘贴简历内容..."></textarea></div>' +
         '</div>' +
       '</div>';
 
@@ -482,6 +581,19 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     drawer.addEventListener('input', syncCfgFromUi);
     $('#c-resume').addEventListener('blur', syncCfgFromUi);
     saveModelToHost();
+
+    $('#p-sync-resume').onclick = async function() {
+      var btn = $('#p-sync-resume');
+      btn.disabled = true;
+      btn.textContent = '⏳ 正在读取 BOSS 在线简历...';
+      setLog('正在从 BOSS 直聘读取您的在线简历...');
+      await window.__BH_FETCH_BOSS_RESUME__();
+      btn.disabled = false;
+      btn.textContent = '🔄 一键读取 BOSS 在线简历';
+      if (($('#c-resume').value || '').trim().length >= 20) {
+        setLog('✅ 已读取并保存 BOSS 在线简历');
+      }
+    };
 
     $('#p-test-ai').onclick = async function() {
       syncCfgFromUi();
