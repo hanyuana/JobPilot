@@ -567,7 +567,7 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
             deliveredCards.add(card);
             totalClicked++;
             if (!chkAi.checked) markCardAi(card, true, '✓ 已投递');
-            postIpc({ kind: 'delivery:record', platform: platform.name, company: compName, jobTitle: jobTitle });
+            postIpc({ kind: 'delivery:record', platform: platform.name, company: compName, jobTitle: jobTitle, jobDesc: cardText.slice(0, 1000) });
             batchStatus.textContent = '已投 ' + totalClicked + ' · 跳过 ' + totalSkipped + '（今日 ' + Math.max(runtimeCfg.todayCount, totalClicked) + '/' + runtimeCfg.dailyLimit + '）';
           } catch (_) {}
 

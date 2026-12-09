@@ -678,6 +678,35 @@ pub fn generate_tailored_resume_html(
     Ok((html, safe_name))
 }
 
+/// Analyzes aggregated job requirements from applied positions and produces actionable resume optimization advice.
+pub fn optimize_resume_from_jd_stats(
+    storage: &ExtensionStorage,
+    http_client: &BackgroundHttpClient,
+    base_resume: &str,
+    jd_stats_brief: &str,
+) -> Result<String, String> {
+    if base_resume.trim().len() < 20 {
+        return Err("请先粘贴您的原始简历内容（至少 20 字）".to_string());
+    }
+    if jd_stats_brief.trim().len() < 20 {
+        return Err("暂无已记录的岗位招聘要求，请先投递几个岗位后再进行统计优化".to_string());
+    }
+    let resume_snip: String = base_resume.chars().take(7000).collect();
+    let jd_snip: String = jd_stats_brief.chars().take(5500).collect();
+    let prompt = format!(
+        "你是资深技术招聘顾问与中文简历优化专家。请严格对比【近期已投递岗位的高频招聘要求统计】与【求职者原始简历】，给出一份可直接照着修改的高命中率简历优化方案。\n\
+         要求：\n\
+         1. 严禁虚构经历，所有改写必须基于求职者真实背景，通过更贴合市场高频关键词的表达和 STAR 量化方式提升面试邀约率。\n\
+         2. 按以下 4 个部分清晰输出（中文、简洁实用）：\n\
+            一、高频要求命中诊断（列出市场最高频的 5-8 项核心能力，标注：✅ 简历已突出 / ⚠️ 简历写得太弱 / ❌ 简历缺失）\n\
+            二、个人总结 / 技能栏改写建议（直接给出可直接复制替换的精炼版本）\n\
+            三、核心项目经历优化示例（挑出 2-3 条关键经历，给出【原表述 → 优化后表述】对比）\n\
+            四、投递策略建议（2 条针对性建议）\n\n\
+         {jd_snip}\n\n【求职者原始简历】\n{resume_snip}"
+    );
+    execute_ai_raw_prompt(storage, http_client, &prompt)
+}
+
 /// Calls the first configured AI model with a raw user prompt and returns cleaned text.
 pub fn execute_ai_raw_prompt(
     storage: &ExtensionStorage,

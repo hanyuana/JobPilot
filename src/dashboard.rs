@@ -10,6 +10,14 @@ pub enum DashboardIpcMessage {
     ClearToday,
     SwitchPlatform { tab: String },
     ExportCsv,
+    OptimizeResume {
+        #[serde(rename = "baseResume", default)]
+        base_resume: String,
+    },
+    ExportOptimizedPdf {
+        #[serde(rename = "baseResume", default)]
+        base_resume: String,
+    },
 }
 
 pub fn format_dashboard_render_js(snapshot: &DashboardSnapshot) -> String {
@@ -101,6 +109,26 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
     display: inline-block; padding: 2px 8px; border-radius: 999px;
     font-size: 11px; font-weight: 500; background: #f2f2f7; color: #3a3a3c;
   }
+  .chip-wrap { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .skill-chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 500;
+    background: rgba(0, 122, 255, 0.09); color: #005bb5; border: 0.5px solid rgba(0, 122, 255, 0.18);
+  }
+  .skill-chip b { font-weight: 700; color: #007aff; }
+  .ai-out {
+    margin-top: 12px; padding: 14px 16px; border-radius: 10px;
+    background: #f8fafc; border: 1px solid #e5e5ea; font-size: 12.5px;
+    line-height: 1.65; white-space: pre-wrap; max-height: 360px; overflow-y: auto; display: none;
+  }
+  .ai-out.show { display: block; }
+  .jd-box {
+    margin-top: 6px; padding: 8px 10px; border-radius: 8px;
+    background: #f5f5f7; color: #3a3a3c; font-size: 12px; line-height: 1.55;
+    white-space: pre-wrap; display: none;
+  }
+  .jd-box.open { display: block; }
+  .jd-link { color: #007aff; cursor: pointer; font-size: 11.5px; margin-left: 6px; text-decoration: none; }
   .empty { text-align: center; padding: 24px; color: #86868b; font-size: 13px; }
 </style>
 </head>
@@ -191,6 +219,25 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
         <span class="toast" id="save-toast">已保存并同步 ✓</span>
       </div>
     </div>
+  </div>
+
+  <div class="card">
+    <div class="sec-title">
+      <span>📊 招聘要求高频统计 &amp; AI 简历优化</span>
+      <span class="hint" id="jd-stat-hint">已自动记录 0 份岗位招聘要求 (JD)</span>
+    </div>
+    <div class="chip-wrap" id="req-chips"></div>
+    <div class="field">
+      <span class="label">您的原始简历（将结合上方已投递岗位的高频招聘要求，由 AI 诊断差距并生成优化方案 / A4 PDF）</span>
+      <textarea id="dash-resume" style="min-height:110px;" placeholder="粘贴您的基本信息、核心技能、工作与项目经历、教育背景（自动保存在本地）..."></textarea>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+      <button class="btn btn-primary" id="btn-ai-opt">✨ AI 根据高频要求优化简历</button>
+      <button class="btn btn-ghost" id="btn-ai-opt-pdf">📄 生成高频优化版 A4 PDF 简历</button>
+      <button class="btn btn-ghost" id="btn-copy-ai" style="display:none;">📋 复制优化建议</button>
+      <span class="hint" id="ai-opt-status"></span>
+    </div>
+    <div class="ai-out" id="ai-opt-out"></div>
   </div>
 
   <div class="card">
@@ -312,7 +359,74 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
 
     var recs = snap.recentRecords || [];
     window.__BH_ALL_RECS__ = recs;
+
+    document.getElementById('jd-stat-hint').textContent = '已自动记录 ' + (snap.jdRecordedCount || 0) + ' 份岗位招聘要求 (JD)';
+    var topReqs = snap.topRequirements || [];
+    var chipsEl = document.getElementById('req-chips');
+    if (!topReqs.length) {
+      chipsEl.innerHTML = '<span class="hint">投递岗位后会自动统计各公司高频技能与招聘要求</span>';
+    } else {
+      chipsEl.innerHTML = topReqs.map(function(s) {
+        return '<span class="skill-chip">' + esc(s.keyword) + ' <b>' + s.count + '次</b></span>';
+      }).join('');
+    }
+    var resumeEl = document.getElementById('dash-resume');
+    if (resumeEl && !resumeEl.value) {
+      resumeEl.value = localStorage.getItem('__BH_NATIVE_BASE_RESUME_V1__') || localStorage.getItem('__BH_DASH_RESUME__') || '';
+    }
     renderRecordsTable();
+  };
+
+  window.__BH_DASH_AI_RESULT__ = function(ok, text) {
+    var btnOpt = document.getElementById('btn-ai-opt');
+    var btnPdf = document.getElementById('btn-ai-opt-pdf');
+    var btnCopy = document.getElementById('btn-copy-ai');
+    var st = document.getElementById('ai-opt-status');
+    var out = document.getElementById('ai-opt-out');
+    btnOpt.disabled = false;
+    btnPdf.disabled = false;
+    st.textContent = ok ? '分析完成 ✓' : '执行失败';
+    out.classList.add('show');
+    out.textContent = ok ? text : ('❌ ' + text);
+    btnCopy.style.display = ok ? 'inline-block' : 'none';
+  };
+
+  document.getElementById('dash-resume').addEventListener('input', function() {
+    localStorage.setItem('__BH_DASH_RESUME__', this.value || '');
+    localStorage.setItem('__BH_NATIVE_BASE_RESUME_V1__', this.value || '');
+  });
+
+  document.getElementById('btn-ai-opt').onclick = function() {
+    var resume = (document.getElementById('dash-resume').value || '').trim();
+    if (resume.length < 20) {
+      document.getElementById('ai-opt-status').textContent = '请先粘贴您的原始简历内容（至少 20 字）';
+      return;
+    }
+    this.disabled = true;
+    document.getElementById('btn-ai-opt-pdf').disabled = true;
+    document.getElementById('ai-opt-status').textContent = '⏳ AI 正在汇总高频招聘要求并诊断简历...';
+    post({ action: 'optimize_resume', baseResume: resume });
+  };
+
+  document.getElementById('btn-ai-opt-pdf').onclick = function() {
+    var resume = (document.getElementById('dash-resume').value || '').trim();
+    if (resume.length < 20) {
+      document.getElementById('ai-opt-status').textContent = '请先粘贴您的原始简历内容（至少 20 字）';
+      return;
+    }
+    this.disabled = true;
+    document.getElementById('btn-ai-opt').disabled = true;
+    document.getElementById('ai-opt-status').textContent = '⏳ AI 正在按高频招聘要求生成优化版 A4 PDF...';
+    post({ action: 'export_optimized_pdf', baseResume: resume });
+  };
+
+  document.getElementById('btn-copy-ai').onclick = function() {
+    try {
+      navigator.clipboard.writeText(document.getElementById('ai-opt-out').textContent || '');
+      this.textContent = '已复制 ✓';
+      var self = this;
+      setTimeout(function() { self.textContent = '📋 复制优化建议'; }, 1800);
+    } catch (_) {}
   };
 
   function renderRecordsTable() {
@@ -352,11 +466,23 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
       tbody.innerHTML = '<tr><td colspan="4" class="empty">暂无匹配的投递记录</td></tr>';
       return;
     }
-    tbody.innerHTML = filtered.map(function(r) {
+    tbody.innerHTML = filtered.map(function(r, idx) {
       var dt = r.timestampMs ? new Date(r.timestampMs).toLocaleTimeString('zh-CN', { hour12: false }) : '';
       var compCell = esc(r.company || '-') + (r._cnt && r._cnt > 1 ? ' <span class="badge">投递 ' + r._cnt + ' 次</span>' : '');
-      return '<tr><td>' + esc(r.date + ' ' + dt) + '</td><td><span class="badge">' + esc(r.platform) + '</span></td><td>' + compCell + '</td><td>' + esc(r.jobTitle || '-') + '</td></tr>';
+      var hasJd = r.jobDesc && r.jobDesc.trim().length > 0;
+      var jobCell = esc(r.jobTitle || '-') +
+        (hasJd ? '<a class="jd-link" data-jd="' + idx + '">查看要求</a><div class="jd-box" id="jd-box-' + idx + '">' + esc(r.jobDesc) + '</div>' : '');
+      return '<tr><td>' + esc(r.date + ' ' + dt) + '</td><td><span class="badge">' + esc(r.platform) + '</span></td><td>' + compCell + '</td><td>' + jobCell + '</td></tr>';
     }).join('');
+    tbody.querySelectorAll('.jd-link').forEach(function(a) {
+      a.onclick = function() {
+        var box = document.getElementById('jd-box-' + a.getAttribute('data-jd'));
+        if (box) {
+          box.classList.toggle('open');
+          a.textContent = box.classList.contains('open') ? '收起要求' : '查看要求';
+        }
+      };
+    });
   }
 
   document.getElementById('rec-search').addEventListener('input', renderRecordsTable);

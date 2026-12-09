@@ -89,8 +89,17 @@ pub struct DeliveryRecord {
     pub platform: String,
     pub company: String,
     pub job_title: String,
+    #[serde(default)]
+    pub job_desc: String,
     pub date: String,
     pub timestamp_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RequirementStat {
+    pub keyword: String,
+    pub count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -99,8 +108,10 @@ pub struct DashboardSnapshot {
     pub today_date: String,
     pub today_total: usize,
     pub all_time_total: usize,
+    pub jd_recorded_count: usize,
     pub today_by_platform: HashMap<String, usize>,
     pub applied_companies: Vec<String>,
+    pub top_requirements: Vec<RequirementStat>,
     pub recent_records: Vec<DeliveryRecord>,
     pub settings: AppSettings,
     pub detected_proxy: Option<String>,
@@ -153,12 +164,13 @@ impl DeliveryLedger {
             .to_lowercase()
     }
 
-    pub fn record_delivery(&self, platform: &str, company: &str, job_title: &str) {
+    pub fn record_delivery(&self, platform: &str, company: &str, job_title: &str, job_desc: &str) {
         let company_clean = company.trim();
         let title_clean = job_title.trim();
         if company_clean.is_empty() && title_clean.is_empty() {
             return;
         }
+        let desc_clean: String = job_desc.trim().chars().take(1800).collect();
         let today = Local::now().format("%Y-%m-%d").to_string();
         let ts = Local::now().timestamp_millis().max(0) as u64;
 
@@ -167,6 +179,7 @@ impl DeliveryLedger {
             platform: platform.trim().to_string(),
             company: company_clean.to_string(),
             job_title: title_clean.to_string(),
+            job_desc: desc_clean,
             date: today,
             timestamp_ms: ts,
         });
@@ -177,9 +190,98 @@ impl DeliveryLedger {
         self.persist_records(&guard);
     }
 
+    pub fn compute_top_requirements(records: &[DeliveryRecord]) -> Vec<RequirementStat> {
+        const SKILL_BUCKETS: &[(&str, &[&str])] = &[
+            ("Vue / Vue3", &["vue", "vue3", "vue2", "vuex", "pinia"]),
+            ("React", &["react", "redux", "nextjs", "next.js", "hooks"]),
+            ("TypeScript", &["typescript", "ts"]),
+            ("JavaScript / ES6+", &["javascript", "es6", "js"]),
+            ("工程化 (Vite/Webpack)", &["webpack", "vite", "rollup", "工程化", "ci/cd"]),
+            ("性能优化", &["性能优化", "首屏", "加载优化", "监控"]),
+            ("Node.js", &["node.js", "nodejs", "node", "nest", "express", "koa"]),
+            ("小程序 / 跨端", &["小程序", "uniapp", "uni-app", "taro", "flutter", "react native", "跨端"]),
+            ("微前端 / 架构", &["微前端", "qiankun", "架构", "组件库", "低代码"]),
+            ("数据可视化 / 大屏", &["echarts", "three.js", "threejs", "webgl", "canvas", "大屏", "可视化", "d3"]),
+            ("AI / 大模型 / Agent", &["ai", "大模型", "llm", "agent", "rag", "prompt", "aigc"]),
+            ("Linux / Nginx / Docker", &["linux", "nginx", "docker", "k8s", "部署"]),
+            ("HTML5 / CSS3 / 响应式", &["html5", "h5", "css3", "tailwind", "less", "sass", "响应式"]),
+            ("Electron / 桌面端", &["electron", "tauri", "桌面端", "webview"]),
+            ("Java / Spring", &["java", "spring", "springboot", "mybatis"]),
+            ("Python", &["python", "fastapi", "django", "pytorch"]),
+            ("Go / Rust", &["golang", "rust"]),
+            ("数据库 (MySQL/Redis)", &["mysql", "redis", "mongodb", "postgresql", "sql"]),
+            ("本科及以上", &["本科", "统招本科", "硕士"]),
+            ("3-5年以上经验", &["3年以上", "5年以上", "三年以上", "五年以上"]),
+        ];
+
+        let mut stats: Vec<RequirementStat> = SKILL_BUCKETS
+            .iter()
+            .filter_map(|(label, needles)| {
+                let count = records
+                    .iter()
+                    .filter(|r| !r.job_desc.is_empty() || !r.job_title.is_empty())
+                    .filter(|r| {
+                        let hay = format!("{} {}", r.job_title, r.job_desc).to_lowercase();
+                        needles.iter().any(|n| hay.contains(n))
+                    })
+                    .count();
+                if count > 0 {
+                    Some(RequirementStat {
+                        keyword: (*label).to_string(),
+                        count,
+                    })
+                } else {
+                    None
+                }
+            })
+            .collect();
+        stats.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.keyword.cmp(&b.keyword)));
+        stats.truncate(18);
+        stats
+    }
+
+    pub fn build_aggregated_jd_brief(&self) -> (usize, String) {
+        let guard = self.records.read();
+        let top = Self::compute_top_requirements(&guard);
+        let with_jd: Vec<&DeliveryRecord> = guard
+            .iter()
+            .rev()
+            .filter(|r| !r.job_desc.trim().is_empty())
+            .take(15)
+            .collect();
+
+        let mut brief = String::new();
+        brief.push_str(&format!(
+            "【已投递岗位统计】累计投递 {} 条，其中含完整招聘要求(JD) {} 条。\n",
+            guard.len(),
+            guard.iter().filter(|r| !r.job_desc.trim().is_empty()).count()
+        ));
+        if !top.is_empty() {
+            brief.push_str("【高频技能与要求排行】\n");
+            for s in &top {
+                brief.push_str(&format!("- {}：出现 {} 次\n", s.keyword, s.count));
+            }
+        }
+        if !with_jd.is_empty() {
+            brief.push_str("\n【近期真实招聘要求样本】\n");
+            for (idx, r) in with_jd.iter().enumerate() {
+                let snippet: String = r.job_desc.chars().take(360).collect();
+                brief.push_str(&format!(
+                    "{}. [{} · {} · {}]\n{}\n",
+                    idx + 1,
+                    r.platform,
+                    r.company,
+                    r.job_title,
+                    snippet
+                ));
+            }
+        }
+        (guard.len(), brief)
+    }
+
     pub fn export_csv(&self, dest: &Path) -> std::io::Result<usize> {
         let guard = self.records.read();
-        let mut out = String::from("\u{FEFF}日期,时间,平台,公司名称,投递岗位\r\n");
+        let mut out = String::from("\u{FEFF}日期,时间,平台,公司名称,投递岗位,招聘要求\r\n");
         let csv_escape = |s: &str| -> String {
             if s.contains([',', '"', '\n', '\r']) {
                 format!("\"{}\"", s.replace('"', "\"\""))
@@ -192,12 +294,13 @@ impl DeliveryLedger {
                 .map(|dt| dt.with_timezone(&Local).format("%H:%M:%S").to_string())
                 .unwrap_or_default();
             out.push_str(&format!(
-                "{},{},{},{},{}\r\n",
+                "{},{},{},{},{},{}\r\n",
                 csv_escape(&r.date),
                 csv_escape(&time_str),
                 csv_escape(&r.platform),
                 csv_escape(&r.company),
                 csv_escape(&r.job_title),
+                csv_escape(&r.job_desc),
             ));
         }
         if let Some(parent) = dest.parent() {
@@ -246,6 +349,8 @@ impl DeliveryLedger {
             }
         }
 
+        let jd_recorded_count = guard.iter().filter(|r| !r.job_desc.trim().is_empty()).count();
+        let top_requirements = Self::compute_top_requirements(&guard);
         let recent_records: Vec<DeliveryRecord> = guard.iter().rev().take(2000).cloned().collect();
         let mut applied_companies: Vec<String> = company_set.into_iter().collect();
         applied_companies.sort();
@@ -254,8 +359,10 @@ impl DeliveryLedger {
             today_date: today,
             today_total,
             all_time_total: guard.len(),
+            jd_recorded_count,
             today_by_platform,
             applied_companies,
+            top_requirements,
             recent_records,
             settings: settings.clone(),
             detected_proxy,
@@ -292,11 +399,13 @@ mod tests {
             chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
         let ledger = DeliveryLedger::new(&path);
-        ledger.record_delivery("BOSS 直聘", "北京示例科技有限公司", "前端工程师");
-        ledger.record_delivery("猎聘", "示例科技", "资深前端");
+        ledger.record_delivery("BOSS 直聘", "北京示例科技有限公司", "前端工程师", "熟悉 Vue3、TypeScript 和性能优化");
+        ledger.record_delivery("猎聘", "示例科技", "资深前端", "精通 React、TypeScript 与工程化");
 
         let snap = ledger.snapshot(&AppSettings::default(), None);
         assert_eq!(snap.today_total, 2);
+        assert_eq!(snap.jd_recorded_count, 2);
+        assert!(snap.top_requirements.iter().any(|r| r.keyword == "TypeScript" && r.count == 2));
         assert_eq!(snap.today_by_platform.get("BOSS 直聘"), Some(&1));
         assert_eq!(snap.today_by_platform.get("猎聘"), Some(&1));
         assert!(snap.applied_companies.contains(&"示例科技".to_string()));

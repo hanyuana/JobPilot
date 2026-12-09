@@ -20,7 +20,7 @@ use wry::WebViewBuilderExtWindows;
 
 use crate::ai_proxy::{
     diagnose_ai_models, execute_ai_quick_assist, execute_streaming_ai_fetch,
-    generate_tailored_resume_html,
+    generate_tailored_resume_html, optimize_resume_from_jd_stats, AiTailorResumeRequest,
 };
 use crate::amap::AmapService;
 use crate::app_settings::{AppSettings, DeliveryLedger};
@@ -92,6 +92,7 @@ pub enum UserEvent {
         platform: String,
         company: String,
         job_title: String,
+        job_desc: String,
     },
     /// Dashboard panel IPC action
     DashboardAction(DashboardIpcMessage),
@@ -475,11 +476,13 @@ pub fn run_desktop_app() -> Result<()> {
                     platform,
                     company,
                     job_title,
+                    job_desc,
                 } => {
                     let _ = ipc_proxy.send_event(UserEvent::RecordDelivery {
                         platform,
                         company,
                         job_title,
+                        job_desc,
                     });
                 }
             }
@@ -673,11 +676,13 @@ pub fn run_desktop_app() -> Result<()> {
                                             platform,
                                             company,
                                             job_title,
+                                            job_desc,
                                         } => {
                                             let _ = p_proxy.send_event(UserEvent::RecordDelivery {
                                                 platform,
                                                 company,
                                                 job_title,
+                                                job_desc,
                                             });
                                         }
                                         IpcRequest::VerificationRequired { message } => {
@@ -1120,8 +1125,9 @@ pub fn run_desktop_app() -> Result<()> {
                     platform,
                     company,
                     job_title,
+                    job_desc,
                 } => {
-                    ledger.record_delivery(&platform, &company, &job_title);
+                    ledger.record_delivery(&platform, &company, &job_title, &job_desc);
                     let _ = proxy.send_event(UserEvent::BroadcastRuntimeConfig);
                     if platform_webviews.contains_key(&PlatformTab::Dashboard) {
                         let _ = proxy.send_event(UserEvent::DashboardAction(
@@ -1195,6 +1201,88 @@ pub fn run_desktop_app() -> Result<()> {
                                     ),
                                 }
                             }
+                        });
+                    }
+                    DashboardIpcMessage::OptimizeResume { base_resume } => {
+                        let st = storage.clone();
+                        let client = diag_http_client.clone();
+                        let ledger_clone = ledger.clone();
+                        let proxy_clone = proxy.clone();
+                        thread::spawn(move || {
+                            let (_cnt, brief) = ledger_clone.build_aggregated_jd_brief();
+                            let (ok, text) = match optimize_resume_from_jd_stats(
+                                &st,
+                                &client,
+                                &base_resume,
+                                &brief,
+                            ) {
+                                Ok(reply) => (true, reply),
+                                Err(err) => (false, err),
+                            };
+                            let text_json = serde_json::to_string(&text)
+                                .unwrap_or_else(|_| "\"\"".to_string());
+                            let js = format!(
+                                "window.__BH_DASH_AI_RESULT__ && window.__BH_DASH_AI_RESULT__({ok}, {text_json});"
+                            );
+                            let _ = proxy_clone.send_event(UserEvent::EvaluatePlatformJs(
+                                PlatformTab::Dashboard,
+                                js,
+                            ));
+                        });
+                    }
+                    DashboardIpcMessage::ExportOptimizedPdf { base_resume } => {
+                        let st = storage.clone();
+                        let client = diag_http_client.clone();
+                        let ledger_clone = ledger.clone();
+                        let proxy_clone = proxy.clone();
+                        thread::spawn(move || {
+                            let (_cnt, brief) = ledger_clone.build_aggregated_jd_brief();
+                            let req = AiTailorResumeRequest {
+                                request_id: "dash-opt-pdf".to_string(),
+                                company: "高频目标岗位通用优化版".to_string(),
+                                job_title: "按已投递岗位统计优化".to_string(),
+                                jd_text: brief,
+                                base_resume,
+                            };
+                            let (ok, msg) = match generate_tailored_resume_html(&st, &client, &req)
+                            {
+                                Ok((html, default_file_name)) => {
+                                    let res = handle_save_pdf_with_picker(
+                                        PdfSaveRequest {
+                                            html,
+                                            file_name: Some(default_file_name),
+                                        },
+                                        show_save_pdf_dialog,
+                                        render_html_to_pdf_file,
+                                    );
+                                    if res.success {
+                                        (
+                                            true,
+                                            format!(
+                                                "✅ 已根据统计的高频招聘要求生成优化版 A4 PDF 简历：\n{}",
+                                                res.file_path.unwrap_or_default()
+                                            ),
+                                        )
+                                    } else if res.canceled == Some(true) {
+                                        (true, "已取消保存 PDF".to_string())
+                                    } else {
+                                        (
+                                            false,
+                                            res.error.unwrap_or_else(|| "生成 PDF 失败".to_string()),
+                                        )
+                                    }
+                                }
+                                Err(err) => (false, err),
+                            };
+                            let msg_json = serde_json::to_string(&msg)
+                                .unwrap_or_else(|_| "\"\"".to_string());
+                            let js = format!(
+                                "window.__BH_DASH_AI_RESULT__ && window.__BH_DASH_AI_RESULT__({ok}, {msg_json});"
+                            );
+                            let _ = proxy_clone.send_event(UserEvent::EvaluatePlatformJs(
+                                PlatformTab::Dashboard,
+                                js,
+                            ));
                         });
                     }
                 },

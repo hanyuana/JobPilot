@@ -887,7 +887,8 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           kind: 'delivery:record',
           platform: 'BOSS 直聘',
           company: recordedCompany,
-          jobTitle: realTitle
+          jobTitle: realTitle,
+          jobDesc: (detail.desc || '').slice(0, 1800)
         });
 
         // Close optional post-greet modal if it appears

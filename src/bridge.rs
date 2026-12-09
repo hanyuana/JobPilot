@@ -67,6 +67,8 @@ pub enum IpcRequest {
         company: String,
         #[serde(rename = "jobTitle", default)]
         job_title: String,
+        #[serde(rename = "jobDesc", default)]
+        job_desc: String,
     },
 }
 
