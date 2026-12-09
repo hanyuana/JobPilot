@@ -170,11 +170,41 @@ impl DeliveryLedger {
             date: today,
             timestamp_ms: ts,
         });
-        if guard.len() > 3000 {
-            let drain_count = guard.len() - 3000;
+        if guard.len() > 10000 {
+            let drain_count = guard.len() - 10000;
             guard.drain(0..drain_count);
         }
         self.persist_records(&guard);
+    }
+
+    pub fn export_csv(&self, dest: &Path) -> std::io::Result<usize> {
+        let guard = self.records.read();
+        let mut out = String::from("\u{FEFF}日期,时间,平台,公司名称,投递岗位\r\n");
+        let csv_escape = |s: &str| -> String {
+            if s.contains([',', '"', '\n', '\r']) {
+                format!("\"{}\"", s.replace('"', "\"\""))
+            } else {
+                s.to_string()
+            }
+        };
+        for r in guard.iter().rev() {
+            let time_str = chrono::DateTime::from_timestamp_millis(r.timestamp_ms as i64)
+                .map(|dt| dt.with_timezone(&Local).format("%H:%M:%S").to_string())
+                .unwrap_or_default();
+            out.push_str(&format!(
+                "{},{},{},{},{}\r\n",
+                csv_escape(&r.date),
+                csv_escape(&time_str),
+                csv_escape(&r.platform),
+                csv_escape(&r.company),
+                csv_escape(&r.job_title),
+            ));
+        }
+        if let Some(parent) = dest.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        fs::write(dest, out.as_bytes())?;
+        Ok(guard.len())
     }
 
     pub fn clear_today(&self) {
@@ -216,7 +246,7 @@ impl DeliveryLedger {
             }
         }
 
-        let recent_records: Vec<DeliveryRecord> = guard.iter().rev().take(60).cloned().collect();
+        let recent_records: Vec<DeliveryRecord> = guard.iter().rev().take(2000).cloned().collect();
         let mut applied_companies: Vec<String> = company_set.into_iter().collect();
         applied_companies.sort();
 

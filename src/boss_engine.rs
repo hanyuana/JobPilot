@@ -881,12 +881,13 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         sentCount++;
         markCard(nextCard, true, '✓ 已投递');
         statPill.textContent = '已投 ' + sentCount + ' · 跳过 ' + skipCount;
-        setLog('✅ 已投递：' + (detail.company || compText) + ' · ' + titleText);
+        var recordedCompany = (meta && meta.brandName) || compText || detail.company;
+        setLog('✅ 已投递：' + (recordedCompany || '目标公司') + ' · ' + realTitle);
         postIpc({
           kind: 'delivery:record',
           platform: 'BOSS 直聘',
-          company: detail.company || compText,
-          jobTitle: titleText
+          company: recordedCompany,
+          jobTitle: realTitle
         });
 
         // Close optional post-greet modal if it appears

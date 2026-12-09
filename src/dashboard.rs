@@ -9,6 +9,7 @@ pub enum DashboardIpcMessage {
     SaveSettings { settings: AppSettings },
     ClearToday,
     SwitchPlatform { tab: String },
+    ExportCsv,
 }
 
 pub fn format_dashboard_render_js(snapshot: &DashboardSnapshot) -> String {
@@ -193,10 +194,29 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
   </div>
 
   <div class="card">
-    <div class="sec-title"><span>最近跨平台投递记录</span><span class="hint">按时间倒序显示最近 60 条</span></div>
-    <div style="max-height:280px;overflow-y:auto;">
+    <div class="sec-title" style="flex-wrap:wrap;gap:10px;">
+      <span>全部已投递公司台账 <span class="hint" id="rec-count" style="font-weight:400;margin-left:6px;"></span></span>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <input type="text" id="rec-search" placeholder="搜索公司 / 岗位 / 日期..." style="border:1px solid #d2d2d7;border-radius:8px;padding:5px 10px;font-size:12.5px;width:190px;outline:none;">
+        <select id="rec-plat" style="border:1px solid #d2d2d7;border-radius:8px;padding:5px 8px;font-size:12.5px;background:#fff;outline:none;">
+          <option value="">全部平台</option>
+          <option value="BOSS 直聘">BOSS 直聘</option>
+          <option value="猎聘">猎聘</option>
+          <option value="智联招聘">智联招聘</option>
+          <option value="国聘">国聘</option>
+          <option value="应届生求职网">应届生求职网</option>
+          <option value="前程无忧 51Job">前程无忧 51Job</option>
+        </select>
+        <label style="display:inline-flex;align-items:center;gap:4px;font-size:12.5px;cursor:pointer;color:#515154;">
+          <input type="checkbox" id="rec-dedup"> 按公司去重
+        </label>
+        <button class="btn btn-ghost" id="btn-copy-comp" style="padding:5px 10px;font-size:12px;">📋 复制公司名</button>
+        <button class="btn btn-primary" id="btn-export-csv" style="padding:5px 12px;font-size:12px;">📥 导出 Excel (CSV)</button>
+      </div>
+    </div>
+    <div style="max-height:360px;overflow-y:auto;">
       <table>
-        <thead><tr><th>时间</th><th>平台</th><th>公司</th><th>岗位</th></tr></thead>
+        <thead><tr><th>时间</th><th>平台</th><th>公司名称</th><th>投递岗位</th></tr></thead>
         <tbody id="rec-body"></tbody>
       </table>
     </div>
@@ -291,15 +311,68 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
     });
 
     var recs = snap.recentRecords || [];
-    var tbody = document.getElementById('rec-body');
-    if (!recs.length) {
-      tbody.innerHTML = '<tr><td colspan="4" class="empty">暂无跨平台投递记录，在任意平台投递后会自动汇总并去重</td></tr>';
-    } else {
-      tbody.innerHTML = recs.map(function(r) {
-        var dt = r.timestampMs ? new Date(r.timestampMs).toLocaleTimeString('zh-CN', { hour12: false }) : '';
-        return '<tr><td>' + esc(r.date + ' ' + dt) + '</td><td><span class="badge">' + esc(r.platform) + '</span></td><td>' + esc(r.company || '-') + '</td><td>' + esc(r.jobTitle || '-') + '</td></tr>';
-      }).join('');
+    window.__BH_ALL_RECS__ = recs;
+    renderRecordsTable();
+  };
+
+  function renderRecordsTable() {
+    var recs = window.__BH_ALL_RECS__ || [];
+    var q = (document.getElementById('rec-search').value || '').trim().toLowerCase();
+    var plat = document.getElementById('rec-plat').value || '';
+    var dedup = document.getElementById('rec-dedup').checked;
+
+    var filtered = recs.filter(function(r) {
+      if (plat && r.platform !== plat) return false;
+      if (q) {
+        var hay = ((r.company || '') + ' ' + (r.jobTitle || '') + ' ' + (r.platform || '') + ' ' + (r.date || '')).toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+
+    if (dedup) {
+      var seen = new Map();
+      var uniq = [];
+      filtered.forEach(function(r) {
+        var key = String(r.company || '-').replace(/股份有限公司|有限责任公司|有限公司|[()（）\s]/g, '').toLowerCase();
+        if (!seen.has(key)) {
+          var copy = Object.assign({}, r, { _cnt: 1 });
+          seen.set(key, copy);
+          uniq.push(copy);
+        } else {
+          seen.get(key)._cnt++;
+        }
+      });
+      filtered = uniq;
     }
+
+    document.getElementById('rec-count').textContent = '（共 ' + filtered.length + ' 条）';
+    var tbody = document.getElementById('rec-body');
+    if (!filtered.length) {
+      tbody.innerHTML = '<tr><td colspan="4" class="empty">暂无匹配的投递记录</td></tr>';
+      return;
+    }
+    tbody.innerHTML = filtered.map(function(r) {
+      var dt = r.timestampMs ? new Date(r.timestampMs).toLocaleTimeString('zh-CN', { hour12: false }) : '';
+      var compCell = esc(r.company || '-') + (r._cnt && r._cnt > 1 ? ' <span class="badge">投递 ' + r._cnt + ' 次</span>' : '');
+      return '<tr><td>' + esc(r.date + ' ' + dt) + '</td><td><span class="badge">' + esc(r.platform) + '</span></td><td>' + compCell + '</td><td>' + esc(r.jobTitle || '-') + '</td></tr>';
+    }).join('');
+  }
+
+  document.getElementById('rec-search').addEventListener('input', renderRecordsTable);
+  document.getElementById('rec-plat').addEventListener('change', renderRecordsTable);
+  document.getElementById('rec-dedup').addEventListener('change', renderRecordsTable);
+  document.getElementById('btn-export-csv').onclick = function() { post({ action: 'export_csv' }); };
+  document.getElementById('btn-copy-comp').onclick = function() {
+    var recs = window.__BH_ALL_RECS__ || [];
+    var names = Array.from(new Set(recs.map(function(r) { return (r.company || '').trim(); }).filter(Boolean)));
+    if (!names.length) return;
+    try {
+      navigator.clipboard.writeText(names.join('\n'));
+      var btn = document.getElementById('btn-copy-comp');
+      btn.textContent = '已复制 ' + names.length + ' 家 ✓';
+      setTimeout(function() { btn.textContent = '📋 复制公司名'; }, 2000);
+    } catch (_) {}
   };
 
   post({ action: 'refresh' });

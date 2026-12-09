@@ -34,7 +34,8 @@ use crate::bridge::{
 use crate::comctx::ComctxProvider;
 use crate::dashboard::{format_dashboard_render_js, DashboardIpcMessage, DASHBOARD_HTML};
 use crate::dialogs::{
-    show_message_box, show_open_backup_dialog, show_save_backup_dialog, show_save_pdf_dialog,
+    show_message_box, show_open_backup_dialog, show_save_backup_dialog, show_save_csv_dialog,
+    show_save_pdf_dialog,
 };
 use crate::http_client::BackgroundHttpClient;
 use crate::image_store::ImageStore;
@@ -1168,6 +1169,33 @@ pub fn run_desktop_app() -> Result<()> {
                         if let Some(target) = PlatformTab::from_id(&tab) {
                             let _ = proxy.send_event(UserEvent::SwitchTab(target));
                         }
+                    }
+                    DashboardIpcMessage::ExportCsv => {
+                        let ledger_clone = ledger.clone();
+                        thread::spawn(move || {
+                            let default_name = format!(
+                                "BossHelper-投递公司记录-{}.csv",
+                                chrono::Local::now().format("%Y%m%d")
+                            );
+                            if let Some(dest) = show_save_csv_dialog(&default_name) {
+                                match ledger_clone.export_csv(&dest) {
+                                    Ok(count) => show_message_box(
+                                        "导出成功",
+                                        &format!(
+                                            "已导出 {} 条投递公司记录到：\n{}\n\n（可直接用 Excel / WPS 打开）",
+                                            count,
+                                            dest.display()
+                                        ),
+                                        false,
+                                    ),
+                                    Err(err) => show_message_box(
+                                        "导出失败",
+                                        &format!("导出 CSV 失败：{err}"),
+                                        true,
+                                    ),
+                                }
+                            }
+                        });
                     }
                 },
                 UserEvent::BroadcastRuntimeConfig => {
