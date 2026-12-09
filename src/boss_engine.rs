@@ -22,7 +22,8 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
   var SOFT_WHITELIST_RE = /前端|后端|全栈|开发|研发|架构|程序员|软件|web|h5|vue|react|angular|node|typescript|javascript|小程序|uniapp|flutter|java|python|golang|\bgo\b|rust|c\+\+|c#|php|android|ios|算法|大模型|ai|测试|qa|运维|devops|dba|数据|安全|技术|工程师/i;
   var NON_TECH_TITLE_RE = /汽车美容|汽车维修|汽车销售|汽修|美容师|美发|美甲|纹绣|洗车|贴膜|打蜡|钣金|喷漆|机修|修理工|维修工|司机|货车|代驾|外卖|快递|骑手|保安|保洁|阿姨|月嫂|育儿嫂|护工|厨师|切配|洗碗|服务员|迎宾|收银|店员|导购|理货|仓管|搬运|装卸|普工|操作工|流水线|焊工|电工|木工|水电工|泥瓦|装修工|施工员|监理|造价|土建|暖通|消防员|房产中介|置业顾问|房产销售|经纪人|保险销售|贷款|催收|电销|网销|地推|招商|加盟|商务拓展|销售代表|销售专员|客服|话务|主播|带货|助播|模特|礼仪|演艺|按摩|足疗|推拿|理疗|养生|健身教练|瑜伽|舞蹈|助教|教务|招生|课程顾问|原画|主美|美术|平面设计|美工|插画|3d建模|动画师|视频剪辑|摄影|摄像|后期|文案|新媒体运营|行政|前台|文员|助理|秘书|财务|会计|出纳|审计|税务|人事|招聘专员|法务|律师|酒店前台|酒店服务|餐饮服务|护士|医生|药师|宠物美容|养殖/i;
 
-  var CFG_KEY = '__BH_NATIVE_BOSS_CFG_V1__';
+  var CFG_KEY_OLD = '__BH_NATIVE_BOSS_CFG_V1__';
+  var CFG_KEY = '__BH_NATIVE_BOSS_CFG_V2__';
   var RESUME_KEY = '__BH_NATIVE_BASE_RESUME_V1__';
 
   var defaultCfg = {
@@ -31,7 +32,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     filterCrossDomain: true,
     filterHeadhunter: true,
     filterInactive: true,
-    dedupCrossPlatform: true,
+    dedupCrossPlatform: false,
     autoNextPage: true,
     includeKw: '',
     excludeKw: '',
@@ -56,8 +57,26 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
 
   function loadCfg() {
     try {
-      var saved = JSON.parse(localStorage.getItem(CFG_KEY) || '{}');
-      return Object.assign({}, defaultCfg, saved);
+      var rawV2 = localStorage.getItem(CFG_KEY);
+      if (rawV2) {
+        return Object.assign({}, defaultCfg, JSON.parse(rawV2));
+      }
+      // 从 V1 无损迁移关键词与薪资，同时启用新版防风控间隔与允许重投历史未真沟通公司（保留台账数据）
+      var rawV1 = localStorage.getItem(CFG_KEY_OLD);
+      if (rawV1) {
+        var old = JSON.parse(rawV1);
+        var migrated = Object.assign({}, defaultCfg, {
+          includeKw: old.includeKw || '',
+          excludeKw: old.excludeKw || '',
+          excludeCompany: old.excludeCompany || '',
+          minSalaryK: old.minSalaryK || 0,
+          aiFilterEnable: !!old.aiFilterEnable,
+          amapEnable: !!old.amapEnable
+        });
+        localStorage.setItem(CFG_KEY, JSON.stringify(migrated));
+        return migrated;
+      }
+      return Object.assign({}, defaultCfg);
     } catch (_) {
       return Object.assign({}, defaultCfg);
     }
@@ -474,14 +493,14 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
   }
 
   function mountBossBar() {
-    var container = document.querySelector('.job-search-wrapper,.job-recommend-main,.page-jobs-main,#wrap');
-    if (!container || document.getElementById('bh-native-root')) return;
+    if (!document.body || document.getElementById('bh-native-root')) return;
 
     var style = document.createElement('style');
     style.id = 'bh-native-style';
     style.textContent = [
-      '#bh-native-root{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","Microsoft YaHei",sans-serif;max-width:1184px;margin:10px auto 12px;padding:0 12px;position:sticky;top:8px;z-index:9999;}',
-      '.bh-bar{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:10px 14px;border-radius:12px;background:rgba(255,255,255,0.92);backdrop-filter:blur(16px);border:0.5px solid rgba(0,0,0,0.09);box-shadow:0 4px 16px rgba(15,23,42,0.06);}',
+      'body{padding-top:62px!important;}',
+      '#bh-native-root{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","Microsoft YaHei",sans-serif;position:fixed;top:6px;left:50%;transform:translateX(-50%);width:min(1184px,calc(100vw - 24px));z-index:2147483640;}',
+      '.bh-bar{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:9px 14px;border-radius:12px;background:rgba(255,255,255,0.96);backdrop-filter:blur(18px);border:0.5px solid rgba(0,0,0,0.12);box-shadow:0 6px 24px rgba(15,23,42,0.12);}',
       '.bh-brand{font-weight:700;font-size:14px;color:#0f172a;display:inline-flex;align-items:center;gap:6px;margin-right:4px;}',
       '.bh-dot{width:8px;height:8px;border-radius:50%;background:#00bebd;display:inline-block;}',
       '.bh-btn{cursor:pointer;border:0.5px solid rgba(0,0,0,0.12);border-radius:8px;padding:6px 12px;font-size:12.5px;font-weight:500;background:#fff;color:#1d1d1f;transition:all 150ms ease;}',
@@ -549,7 +568,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         '</div>' +
       '</div>';
 
-    container.insertBefore(root, container.firstChild);
+    document.body.appendChild(root);
 
     var $ = function(sel) { return root.querySelector(sel); };
     var runBtn = $('#bh-run-btn');
@@ -877,8 +896,12 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           break;
         }
 
-        var cards = Array.from(document.querySelectorAll('.job-card-wrapper,.job-card-box,.rec-job-list > li,.job-list-box > li'));
-        var nextCard = cards.find(function(c) { return !deliveredCards.has(c) && !roundVisited.has(c) && c.offsetParent !== null; });
+        var cards = Array.from(document.querySelectorAll('.job-card-wrapper,.job-card-box,.rec-job-list > li,.job-list-box > li,.search-job-result li[class*="job"]'));
+        var nextCard = cards.find(function(c) {
+          if (deliveredCards.has(c) || roundVisited.has(c)) return false;
+          var r = c.getBoundingClientRect();
+          return r.height > 20 && r.width > 50;
+        });
 
         if (!nextCard) {
           if (!cfg.autoNextPage) {
