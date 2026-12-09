@@ -925,20 +925,30 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           continue;
         }
 
-        // Click card to load right-side detail panel
+        // 1. 点击卡片内部可点击区，并轮询确认右侧详情页真正切换到了该岗位（防错位空点）
+        var prevDetailTitle = (getActiveDetailInfo().title || '').trim();
         nextCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        nextCard.click();
+        var clickTarget = nextCard.querySelector('.job-card-body,.job-info,.job-name,.job-title') || nextCard;
+        clickTarget.click();
         setLog('查看详情：' + titleText);
-        await sleepInterruptible(1100);
+        var detail = getActiveDetailInfo();
+        for (var w = 0; w < 10; w++) {
+          await sleepInterruptible(250);
+          if (stopFlag) break;
+          detail = getActiveDetailInfo();
+          var curT = (detail.title || '').trim();
+          if (curT && (curT === titleText || curT.indexOf(titleText.slice(0, 6)) !== -1 || (prevDetailTitle && curT !== prevDetailTitle))) {
+            break;
+          }
+        }
         if (stopFlag) break;
 
         if (detectCaptchaVisible()) {
-          postIpc({ kind: 'boss:verification-required', message: 'BOSS 直聘触发安全验证，请手动完成后继续' });
+          postIpc({ kind: 'boss:verification-required', message: 'JobPilot 检测到 BOSS 安全验证，请手动完成后继续' });
           setLog('⚠️ 触发安全验证已暂停');
           break;
         }
 
-        var detail = getActiveDetailInfo();
         // Layer 3: 右侧详情页真实标题 + 真实薪资二次校验
         var realTitle = detail.title || titleText;
         var realSalary = detail.salary || salText;
@@ -1013,14 +1023,52 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           }
         }
 
-        // Click "立即沟通"
+        // 2. 点击「立即沟通」并真实校验是否发送成功（严禁盲目假计数）
         chatBtn.click();
+        await sleepInterruptible(1200);
+        if (stopFlag) break;
+
+        // 检查是否触发 BOSS 官方每日上限 / 频控 / 安全验证弹窗
+        var bodyDialogs = Array.from(document.querySelectorAll('.greet-boss-dialog,.dialog-wrap,.boss-popup__wrapper,.dialog-container,[role="dialog"]'))
+          .filter(function(el) { return el.offsetParent !== null; });
+        var dialogText = bodyDialogs.map(function(el) { return (el.textContent || '').trim(); }).join(' ');
+        if (/今日.*上限|沟通过多|操作过于频繁|明天再试|安全验证|账号异常|请先登录/.test(dialogText)) {
+          setLog('⚠️ BOSS 提示限制已自动暂停：' + dialogText.slice(0, 40));
+          postIpc({ kind: 'boss:verification-required', message: 'BOSS 直聘提示限制：' + dialogText.slice(0, 60) });
+          break;
+        }
+
+        var verified = false;
+        // 成功信号 1：弹出打招呼成功框（自动点“留在此页”关闭，防止遮挡后续点击）
+        if (/已向|打招呼|留在此页|继续浏览|沟通成功/.test(dialogText)) {
+          verified = true;
+          var closeTarget = document.querySelector('.greet-boss-dialog .cancel-btn,.dialog-wrap .btn-outline,.greet-boss-dialog .close,.dialog-wrap .icon-close');
+          if (closeTarget) closeTarget.click();
+        }
+        // 成功信号 2：按钮文案已真实变为「继续沟通」
+        var afterBtn = document.querySelector('.job-detail-box .op-btn-chat,.job-detail-header .btn-startchat,a.op-btn-chat');
+        var afterTxt = ((afterBtn && afterBtn.textContent) || '').trim();
+        if (/继续沟通/.test(afterTxt)) {
+          verified = true;
+        }
+
+        if (!verified) {
+          // 清理可能残留的未知弹窗，但不记为已投递
+          var anyClose = document.querySelector('.dialog-wrap .icon-close,.boss-popup__close,.greet-boss-dialog .cancel-btn');
+          if (anyClose && anyClose.offsetParent !== null) anyClose.click();
+          skipCount++;
+          markCard(nextCard, false, '未发出(已拦截)');
+          updateStatPill();
+          setLog('⚠️ 未确认发出（按钮未变为继续沟通），已跳过：' + realTitle);
+          continue;
+        }
+
         deliveredCards.add(nextCard);
         sentCount++;
         markCard(nextCard, true, '✓ 已投递');
         updateStatPill();
         var recordedCompany = (meta && meta.brandName) || compText || detail.company;
-        setLog('✅ 已投递：' + (recordedCompany || '目标公司') + ' · ' + realTitle);
+        setLog('✅ 已确认投递：' + (recordedCompany || '目标公司') + ' · ' + realTitle);
         postIpc({
           kind: 'delivery:record',
           platform: 'BOSS 直聘',
@@ -1028,14 +1076,6 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           jobTitle: realTitle,
           jobDesc: (detail.desc || '').slice(0, 1800)
         });
-
-        // Close optional post-greet modal if it appears
-        await sleepInterruptible(900);
-        if (stopFlag) break;
-        var stayBtn = document.querySelector('.greet-boss-dialog .cancel-btn,.dialog-wrap .btn-outline');
-        if (stayBtn && /留在此页|取消|继续浏览/.test(stayBtn.textContent || '')) {
-          stayBtn.click();
-        }
 
         var waitMs = (cfg.delayMinSec + Math.random() * Math.max(1, cfg.delayMaxSec - cfg.delayMinSec)) * 1000;
         await sleepInterruptible(waitMs);
