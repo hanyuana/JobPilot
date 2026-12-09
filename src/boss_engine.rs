@@ -16,6 +16,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
   window.__BH_NATIVE_BOSS_ENGINE__ = true;
 
   var OUTSOURCE_RE = /软通动力|中软国际|法本|博彦|文思海辉|东软|润和软件|诚迈科技|德科|科锐|锐仕方达|中科创达|微创软件|纬创软件|汉得信息|神州信息|神州数码|宇信科技|高伟达|中科软|佰钧成|亿达|柯莱特|华路时代|易思博|科蓝|长亮科技|信雅达|南天信息|FESCO|外企德科|万宝盛华|任仕达|中智|人力派遣|劳务派遣|外包|驻场|派驻|外派|华为OD|某大型|某知名|某互联网|free岗|freelance|兼职|短期|外聘|\d+\s*个月/i;
+  var CAMPUS_RE = /校招|校园招聘|应届|202\d届|2[4-9]届|实习生?|暑期实习|寒假实习|日常实习|管培生|毕业生|在校生/i;
   var FRONTEND_EXPECT_RE = /前端|web|h5|vue|react|angular|javascript|typescript|小程序|uniapp/i;
   var TECH_EXPECT_RE = /前端|后端|开发|工程师|架构|全栈|软件|研发|程序员|java|python|golang|\bgo\b|rust|c\+\+|c#|php|android|ios|flutter|算法|大模型|ai|测试|qa|运维|devops|dba|数据|安全|vue|react|web|node/i;
   var SOFT_WHITELIST_RE = /前端|后端|全栈|开发|研发|架构|程序员|软件|web|h5|vue|react|angular|node|typescript|javascript|小程序|uniapp|flutter|java|python|golang|\bgo\b|rust|c\+\+|c#|php|android|ios|算法|大模型|ai|测试|qa|运维|devops|dba|数据|安全|技术|工程师/i;
@@ -26,6 +27,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
 
   var defaultCfg = {
     filterOutsource: true,
+    filterCampus: true,
     filterCrossDomain: true,
     filterHeadhunter: true,
     filterInactive: true,
@@ -35,8 +37,8 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     excludeKw: '',
     excludeCompany: '',
     minSalaryK: 0,
-    delayMinSec: 3,
-    delayMaxSec: 6,
+    delayMinSec: 8,
+    delayMaxSec: 15,
     amapEnable: false,
     amapKey: '',
     amapOrigin: '',
@@ -287,8 +289,17 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       .toLowerCase();
   }
 
-  // Passive cache for BOSS /wapi/ JSON job metadata (plaintext salaryDesc, brandName, goldHunter)
+  // Passive cache for BOSS /wapi/ JSON job metadata + real greeting API result tracker
   var jobMetaByKey = new Map();
+  var lastGreetApiEvent = { ts: 0, ok: false, message: '' };
+  function recordGreetApi(json) {
+    if (!json || typeof json !== 'object') return;
+    lastGreetApiEvent = {
+      ts: Date.now(),
+      ok: Number(json.code) === 0,
+      message: String(json.message || '')
+    };
+  }
   function cacheJobList(list) {
     if (!Array.isArray(list)) return;
     for (var i = 0; i < list.length; i++) {
@@ -320,10 +331,15 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       return origOpen.apply(this, arguments);
     };
     XMLHttpRequest.prototype.send = function() {
-      if (this.__bhUrl && /\/wapi\/zpgeek\/(search\/joblist|pc\/recommend\/job\/list|job\/detail)/.test(this.__bhUrl)) {
+      if (this.__bhUrl && /\/wapi\/zpgeek\/(search\/joblist|pc\/recommend\/job\/list|job\/detail|friend\/add)/.test(this.__bhUrl)) {
+        var isGreet = /\/wapi\/zpgeek\/friend\/add/.test(this.__bhUrl);
         this.addEventListener('load', function() {
           try {
             var json = JSON.parse(this.responseText || '{}');
+            if (isGreet) {
+              recordGreetApi(json);
+              return;
+            }
             var zp = json && json.zpData;
             if (zp && Array.isArray(zp.jobList)) cacheJobList(zp.jobList);
             if (zp && zp.jobInfo) cacheJobList([zp.jobInfo]);
@@ -339,10 +355,15 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       window.fetch = function(input) {
         var url = typeof input === 'string' ? input : (input && input.url) || '';
         var p = origFetch.apply(this, arguments);
-        if (/\/wapi\/zpgeek\/(search\/joblist|pc\/recommend\/job\/list|job\/detail)/.test(url)) {
+        if (/\/wapi\/zpgeek\/(search\/joblist|pc\/recommend\/job\/list|job\/detail|friend\/add)/.test(url)) {
+          var isGreetFetch = /\/wapi\/zpgeek\/friend\/add/.test(url);
           p.then(function(res) {
             try {
               res.clone().json().then(function(json) {
+                if (isGreetFetch) {
+                  recordGreetApi(json);
+                  return;
+                }
                 var zp = json && json.zpData;
                 if (zp && Array.isArray(zp.jobList)) cacheJobList(zp.jobList);
                 if (zp && zp.jobInfo) cacheJobList([zp.jobInfo]);
@@ -509,6 +530,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         '<div class="bh-pane active" data-pane="filter">' +
           '<div class="bh-chk-row">' +
             '<label class="bh-chk"><input type="checkbox" id="c-outsource"> 屏蔽外包/Free岗</label>' +
+            '<label class="bh-chk"><input type="checkbox" id="c-campus"> 过滤校招/实习</label>' +
             '<label class="bh-chk"><input type="checkbox" id="c-cross"> 防跨行业误投</label>' +
             '<label class="bh-chk"><input type="checkbox" id="c-hunter"> 过滤猎头</label>' +
             '<label class="bh-chk"><input type="checkbox" id="c-inactive"> 过滤不活跃Boss</label>' +
@@ -543,6 +565,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
 
     // Hydrate form inputs
     $('#c-outsource').checked = cfg.filterOutsource;
+    $('#c-campus').checked = cfg.filterCampus !== false;
     $('#c-cross').checked = cfg.filterCrossDomain;
     $('#c-hunter').checked = cfg.filterHeadhunter;
     $('#c-inactive').checked = cfg.filterInactive;
@@ -569,6 +592,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
 
     function syncCfgFromUi() {
       cfg.filterOutsource = $('#c-outsource').checked;
+      cfg.filterCampus = $('#c-campus').checked;
       cfg.filterCrossDomain = $('#c-cross').checked;
       cfg.filterHeadhunter = $('#c-hunter').checked;
       cfg.filterInactive = $('#c-inactive').checked;
@@ -693,12 +717,11 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     }
 
     var FUZZY_SYNONYMS = [
-      { test: /前端|web|h5|vue|react|angular|小程序|uniapp/i, add: ['前端', 'web', 'h5', 'vue', 'react', 'angular', 'typescript', 'javascript', '小程序', 'uniapp', '跨端', 'node', '全栈'] },
+      { test: /前端|web|h5|vue|react|angular|小程序|uniapp|ai全栈|全栈/i, add: ['前端', 'web', 'h5', 'vue', 'react', 'angular', 'typescript', 'javascript', '小程序', 'uniapp', '跨端', 'node', '全栈', 'ai全栈', 'ai应用', '大模型', 'agent'] },
       { test: /后端|服务端|java|golang|python|php|rust/i, add: ['后端', '服务端', 'java', 'golang', 'python', 'php', 'rust', 'node', '微服务', '全栈'] },
-      { test: /全栈/i, add: ['全栈', '前端', '后端', 'node', 'vue', 'react'] },
       { test: /测试|qa|测开/i, add: ['测试', 'qa', '测开', '自动化'] },
       { test: /运维|devops|sre/i, add: ['运维', 'devops', 'sre', '云原生'] },
-      { test: /算法|大模型|ai|llm|机器学习/i, add: ['算法', 'ai', '大模型', 'llm', 'agent', '人工智能', 'nlp', 'cv'] },
+      { test: /算法|大模型|ai|llm|机器学习/i, add: ['算法', 'ai', 'ai全栈', 'ai应用', '大模型', 'llm', 'agent', '人工智能', 'nlp', 'cv', '全栈'] },
       { test: /产品/i, add: ['产品', 'pm'] },
       { test: /设计|ui|ux/i, add: ['ui', 'ux', '交互', '视觉', '设计'] }
     ];
@@ -730,6 +753,9 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       }
       if (cfg.filterOutsource && OUTSOURCE_RE.test(cleanTitle + ' ' + company + ' ' + String(fullText || '').slice(0, 260))) {
         return '外包/Free岗';
+      }
+      if (cfg.filterCampus !== false && CAMPUS_RE.test(cleanTitle + ' ' + String(fullText || '').slice(0, 200))) {
+        return '校招/实习';
       }
       var customBl = runtimeCfg.customBlacklist || [];
       if (customBl.some(function(b) { return b && lowerAll.indexOf(String(b).toLowerCase()) !== -1; })) {
@@ -957,6 +983,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           skipCount++;
           markCard(nextCard, false, '拦截:' + detailSkip);
           updateStatPill();
+          await sleepInterruptible(1200 + Math.floor(Math.random() * 800));
           continue;
         }
         var chatBtn = document.querySelector('.job-detail-box .op-btn-chat,.job-detail-header .btn-startchat,a.op-btn-chat');
@@ -966,6 +993,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           skipCount++;
           markCard(nextCard, false, '已沟通');
           updateStatPill();
+          await sleepInterruptible(1000 + Math.floor(Math.random() * 700));
           continue;
         }
 
@@ -973,6 +1001,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           skipCount++;
           markCard(nextCard, false, '不活跃');
           updateStatPill();
+          await sleepInterruptible(1000 + Math.floor(Math.random() * 700));
           continue;
         }
 
@@ -1023,10 +1052,27 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           }
         }
 
-        // 2. 点击「立即沟通」并真实校验是否发送成功（严禁盲目假计数）
+        // 2. 点击「立即沟通」并通过 BOSS 官方 /friend/add 接口 + DOM 双重校验真实发送结果
+        var beforeClickTs = Date.now();
         chatBtn.click();
-        await sleepInterruptible(1200);
+        await sleepInterruptible(1800);
         if (stopFlag) break;
+
+        // 优先检查 BOSS 官方 /wapi/zpgeek/friend/add.json 返回结果（最准确）
+        var apiFresh = lastGreetApiEvent && lastGreetApiEvent.ts >= beforeClickTs;
+        if (apiFresh && !lastGreetApiEvent.ok) {
+          var errMsg = lastGreetApiEvent.message || 'BOSS 限制操作';
+          setLog('⚠️ BOSS 返回拦截已暂停：' + errMsg);
+          if (/上限|频繁|异常|验证|登录/.test(errMsg)) {
+            postIpc({ kind: 'boss:verification-required', message: 'BOSS 直聘提示：' + errMsg });
+            break;
+          }
+          skipCount++;
+          markCard(nextCard, false, '跳过:' + errMsg.slice(0, 10));
+          updateStatPill();
+          await sleepInterruptible(2500);
+          continue;
+        }
 
         // 检查是否触发 BOSS 官方每日上限 / 频控 / 安全验证弹窗
         var bodyDialogs = Array.from(document.querySelectorAll('.greet-boss-dialog,.dialog-wrap,.boss-popup__wrapper,.dialog-container,[role="dialog"]'))
@@ -1038,7 +1084,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           break;
         }
 
-        var verified = false;
+        var verified = (apiFresh && lastGreetApiEvent.ok);
         // 成功信号 1：弹出打招呼成功框（自动点“留在此页”关闭，防止遮挡后续点击）
         if (/已向|打招呼|留在此页|继续浏览|沟通成功/.test(dialogText)) {
           verified = true;
@@ -1053,13 +1099,13 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         }
 
         if (!verified) {
-          // 清理可能残留的未知弹窗，但不记为已投递
           var anyClose = document.querySelector('.dialog-wrap .icon-close,.boss-popup__close,.greet-boss-dialog .cancel-btn');
           if (anyClose && anyClose.offsetParent !== null) anyClose.click();
           skipCount++;
           markCard(nextCard, false, '未发出(已拦截)');
           updateStatPill();
-          setLog('⚠️ 未确认发出（按钮未变为继续沟通），已跳过：' + realTitle);
+          setLog('⚠️ 未确认发出，已跳过并减速防风控：' + realTitle);
+          await sleepInterruptible(3000);
           continue;
         }
 
@@ -1077,7 +1123,14 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           jobDesc: (detail.desc || '').slice(0, 1800)
         });
 
-        var waitMs = (cfg.delayMinSec + Math.random() * Math.max(1, cfg.delayMaxSec - cfg.delayMinSec)) * 1000;
+        // 拟人防风控停顿：默认 8-15 秒，每连续投递 10 个自动休息 25 秒
+        var minSec = Math.max(5, cfg.delayMinSec || 8);
+        var maxSec = Math.max(minSec + 2, cfg.delayMaxSec || 15);
+        var waitMs = (minSec + Math.random() * (maxSec - minSec)) * 1000;
+        if (sentCount > 0 && sentCount % 10 === 0) {
+          setLog('☕ 已连续投递 ' + sentCount + ' 个，防风控休息 25 秒...');
+          waitMs = 25000;
+        }
         await sleepInterruptible(waitMs);
       }
 

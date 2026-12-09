@@ -766,6 +766,99 @@ pub fn generate_interview_prep(
     execute_ai_raw_prompt(storage, http_client, &prompt)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatTurn {
+    pub role: String,
+    pub content: String,
+}
+
+/// Multi-turn interactive AI chat for refining the user's resume with aggregated JD stats context.
+pub fn execute_ai_resume_chat(
+    storage: &ExtensionStorage,
+    http_client: &BackgroundHttpClient,
+    base_resume: &str,
+    jd_stats_brief: &str,
+    history: &[ChatTurn],
+    user_message: &str,
+) -> Result<String, String> {
+    let models_val = storage
+        .storage_get("local:conf-model", None)
+        .ok()
+        .filter(|v| v.as_array().map(|a| !a.is_empty()).unwrap_or(false))
+        .or_else(|| storage.storage_get("sync:conf-model", None).ok())
+        .unwrap_or(Value::Array(vec![]));
+
+    let active_model = models_val
+        .as_array()
+        .and_then(|arr| {
+            arr.iter().find(|item| {
+                let d = item.get("data").unwrap_or(&Value::Null);
+                let url_str = d.get("base_url").and_then(Value::as_str).unwrap_or("").trim();
+                let ok_url = !url_str.is_empty();
+                let is_local = url_str.contains("127.0.0.1") || url_str.contains("localhost");
+                let ok_key = d.get("api_key").and_then(Value::as_str).map(|s| !s.trim().is_empty()).unwrap_or(false);
+                let ok_model = d.get("model").and_then(Value::as_str).map(|s| !s.trim().is_empty()).unwrap_or(false);
+                ok_url && (ok_key || is_local) && ok_model
+            })
+        })
+        .ok_or_else(|| "尚未配置可用 AI 模型，请先在上方配置 API Key 或点击「🐦 本地 Magpie」。".to_string())?;
+
+    let data = active_model.get("data").unwrap_or(&Value::Null);
+    let base_url = data.get("base_url").and_then(Value::as_str).unwrap_or("").trim().trim_end_matches('/');
+    let api_key = data.get("api_key").and_then(Value::as_str).unwrap_or("").trim();
+    let model = data.get("model").and_then(Value::as_str).unwrap_or("").trim();
+
+    let resume_snip: String = base_resume.chars().take(6500).collect();
+    let jd_snip: String = jd_stats_brief.chars().take(2500).collect();
+    let sys_prompt = format!(
+        "你是用户的专属资深求职顾问与中文简历精修专家（熟悉大厂与 AI 全栈 / 前端招聘标准）。\n\
+         规则：\n\
+         1. 严格基于用户真实经历改写，绝不虚构学历、公司或工作年限；但要帮用户扬长避短，重点突出真实工程深度、AI 应用落地与量化业务结果。\n\
+         2. 如果用户要求输出完整修改后的简历正文，请直接输出干净的纯文本简历，方便用户一键写回主简历并导出 A4 PDF。\n\n\
+         【用户当前主简历】\n{}\n\n【近期投递岗位高频要求参考】\n{}",
+        if resume_snip.trim().is_empty() { "（暂未填写）" } else { &resume_snip },
+        if jd_snip.trim().is_empty() { "（暂无记录）" } else { &jd_snip }
+    );
+
+    let mut messages = vec![json!({"role": "system", "content": sys_prompt})];
+    for turn in history.iter().rev().take(8).rev() {
+        let r = if turn.role == "assistant" { "assistant" } else { "user" };
+        messages.push(json!({"role": r, "content": turn.content}));
+    }
+    messages.push(json!({"role": "user", "content": user_message}));
+
+    let endpoint = format!("{base_url}/chat/completions");
+    let client = http_client.client_for_url(&endpoint);
+    let payload = json!({
+        "model": model,
+        "messages": messages,
+        "temperature": 0.4,
+        "stream": false
+    });
+
+    let mut req = client
+        .post(&endpoint)
+        .timeout(Duration::from_secs(90))
+        .header("Content-Type", "application/json");
+    if !api_key.is_empty() {
+        req = req.header("Authorization", format!("Bearer {api_key}"));
+    }
+    let resp = req.json(&payload).send().map_err(|e| format!("AI 对话请求失败: {e}"))?;
+    let status = resp.status();
+    let body_text = resp.text().unwrap_or_default();
+    if !status.is_success() {
+        let snippet: String = body_text.chars().take(160).collect();
+        return Err(format!("AI 接口返回 HTTP {}: {}", status.as_u16(), snippet));
+    }
+    let parsed: Value = serde_json::from_str(&body_text).map_err(|e| format!("解析 AI 返回失败: {e}"))?;
+    let content = parsed["choices"][0]["message"]["content"].as_str().unwrap_or("").trim();
+    let cleaned = strip_think_tags(content);
+    if cleaned.is_empty() {
+        return Err("AI 未返回有效内容".to_string());
+    }
+    Ok(cleaned)
+}
+
 /// Calls the first configured AI model with a raw user prompt and returns cleaned text.
 pub fn execute_ai_raw_prompt(
     storage: &ExtensionStorage,

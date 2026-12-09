@@ -18,9 +18,9 @@ use wry::WebViewBuilderExtWindows;
 
 use crate::ai_center::{format_ai_center_render_js, AiCenterIpcMessage, AI_CENTER_HTML};
 use crate::ai_proxy::{
-    diagnose_ai_models, discover_local_magpie, execute_ai_quick_assist, execute_streaming_ai_fetch,
-    generate_interview_prep, generate_tailored_resume_html, optimize_resume_from_jd_stats,
-    AiQuickAssistRequest, AiTailorResumeRequest,
+    diagnose_ai_models, discover_local_magpie, execute_ai_quick_assist, execute_ai_resume_chat,
+    execute_streaming_ai_fetch, generate_interview_prep, generate_tailored_resume_html,
+    optimize_resume_from_jd_stats, AiQuickAssistRequest, AiTailorResumeRequest,
 };
 use crate::amap::{AmapCommuteRequest, AmapService};
 use crate::app_settings::{AppSettings, DeliveryLedger, ProxyMode};
@@ -1784,6 +1784,38 @@ pub fn run_desktop_app() -> Result<()> {
                             let m_json = serde_json::to_string(&msg).unwrap_or_else(|_| "\"\"".to_string());
                             let js = format!("window.__BH_AIC_OPT_RESULT__ && window.__BH_AIC_OPT_RESULT__({ok}, {m_json});");
                             let _ = proxy_clone.send_event(UserEvent::EvaluatePlatformJs(PlatformTab::AiCenter, js));
+                        });
+                    }
+                    AiCenterIpcMessage::ChatResume {
+                        base_resume,
+                        history,
+                        message,
+                    } => {
+                        let st = storage.clone();
+                        let client = diag_http_client.clone();
+                        let ledger_clone = ledger.clone();
+                        let proxy_clone = proxy.clone();
+                        thread::spawn(move || {
+                            let (_cnt, brief) = ledger_clone.build_aggregated_jd_brief();
+                            let (ok, reply) = match execute_ai_resume_chat(
+                                &st,
+                                &client,
+                                &base_resume,
+                                &brief,
+                                &history,
+                                &message,
+                            ) {
+                                Ok(t) => (true, t),
+                                Err(e) => (false, e),
+                            };
+                            let r_json = serde_json::to_string(&reply).unwrap_or_else(|_| "\"\"".to_string());
+                            let js = format!(
+                                "window.__BH_AIC_CHAT_RESULT__ && window.__BH_AIC_CHAT_RESULT__({ok}, {r_json});"
+                            );
+                            let _ = proxy_clone.send_event(UserEvent::EvaluatePlatformJs(
+                                PlatformTab::AiCenter,
+                                js,
+                            ));
                         });
                     }
                 },

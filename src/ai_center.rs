@@ -1,5 +1,6 @@
 use serde::Deserialize;
 
+use crate::ai_proxy::ChatTurn;
 use crate::app_settings::{DashboardSnapshot, GlobalAiConfig, GlobalAmapConfig};
 
 #[derive(Debug, Clone, Deserialize)]
@@ -33,6 +34,13 @@ pub enum AiCenterIpcMessage {
     ExportOptimizedPdf {
         #[serde(rename = "baseResume", default)]
         base_resume: String,
+    },
+    ChatResume {
+        #[serde(rename = "baseResume", default)]
+        base_resume: String,
+        #[serde(default)]
+        history: Vec<ChatTurn>,
+        message: String,
     },
 }
 
@@ -107,6 +115,14 @@ pub const AI_CENTER_HTML: &str = r#"<!DOCTYPE html>
     white-space: pre-wrap; max-height: 380px; overflow-y: auto; display: none;
   }
   .ai-out.show { display: block; }
+  .chat-log {
+    max-height: 360px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
+    padding: 12px; border-radius: 10px; background: #f8fafc; border: 1px solid #e5e5ea;
+  }
+  .msg { padding: 10px 13px; border-radius: 10px; font-size: 12.5px; line-height: 1.65; white-space: pre-wrap; max-width: 92%; }
+  .msg.user { align-self: flex-end; background: #007aff; color: #fff; }
+  .msg.assistant { align-self: flex-start; background: #fff; color: #1d1d1f; border: 0.5px solid #e5e5ea; }
+  .msg-actions { margin-top: 6px; display: flex; gap: 6px; }
 </style>
 </head>
 <body>
@@ -230,6 +246,26 @@ pub const AI_CENTER_HTML: &str = r#"<!DOCTYPE html>
       <span class="hint" id="resume-status"></span>
     </div>
     <div class="ai-out" id="ai-opt-out"></div>
+  </div>
+
+  <!-- Card 4: Interactive Multi-Turn AI Resume Refinement Chat -->
+  <div class="card">
+    <div class="sec-title">
+      <span>💬 与 AI 直接对话 · 持续精修简历（支持 AI 全栈 / 项目重写 / 扬长避短）</span>
+      <button class="btn btn-ghost" id="btn-chat-clear" style="padding:4px 9px;font-size:11.5px;">清空对话</button>
+    </div>
+    <div class="row">
+      <button class="btn btn-ghost chat-quick" style="font-size:11.5px;padding:4px 10px;" data-q="请结合我的简历和近期高频招聘要求，按 AI 全栈 + 前端架构方向帮我重新润色核心优势与项目经历，直接输出可直接替换的完整纯文本简历。">✨ 改写为 AI 全栈方向完整简历</button>
+      <button class="btn btn-ghost chat-quick" style="font-size:11.5px;padding:4px 10px;" data-q="请挑出我简历里最核心的 2 个项目，用 STAR 法则和量化指标重写亮点，突出 AI 应用落地与工程化能力。">📝 STAR 重写核心项目</button>
+      <button class="btn btn-ghost chat-quick" style="font-size:11.5px;padding:4px 10px;" data-q="结合我的真实工作年限和学历背景，简历和面试中应该怎么扬长避短才能显著提高大厂/中厂回复率？">🎯 学历与背景扬长避短策略</button>
+    </div>
+    <div class="chat-log" id="chat-log">
+      <div class="msg assistant">您好！我已读取您的主简历与近期投递岗位的高频招聘要求。直接告诉我您想怎么修改简历（例如「把我的简历往 AI 全栈方向靠拢」「精简到一页」「强化 Agent/React 亮点」），改满意后可一键写回主简历并导出 A4 PDF！</div>
+    </div>
+    <div class="row" style="flex-wrap:nowrap;">
+      <input class="inp" id="chat-input" style="flex:1;" placeholder="输入您的修改要求，按回车发送，例如：帮我把项目经历改成 AI 全栈风格...">
+      <button class="btn btn-purple" id="btn-chat-send">发送</button>
+    </div>
   </div>
 </div>
 <script>
@@ -415,6 +451,76 @@ pub const AI_CENTER_HTML: &str = r#"<!DOCTYPE html>
     out.classList.add('show');
     out.textContent = ok ? text : ('❌ ' + text);
     document.getElementById('btn-copy-ai').style.display = ok ? 'inline-block' : 'none';
+  };
+
+  var chatHistory = [];
+  var chatLog = document.getElementById('chat-log');
+  var chatInput = document.getElementById('chat-input');
+  var chatSendBtn = document.getElementById('btn-chat-send');
+
+  function appendChatMsg(role, text) {
+    var div = document.createElement('div');
+    div.className = 'msg ' + role;
+    div.textContent = text;
+    if (role === 'assistant' && text && text.length > 40) {
+      var bar = document.createElement('div');
+      bar.className = 'msg-actions';
+      var copyB = document.createElement('button');
+      copyB.className = 'btn btn-ghost';
+      copyB.style.cssText = 'padding:3px 8px;font-size:11px;';
+      copyB.textContent = '📋 复制';
+      copyB.onclick = function() {
+        try { navigator.clipboard.writeText(text); copyB.textContent = '已复制 ✓'; setTimeout(function() { copyB.textContent = '📋 复制'; }, 1500); } catch (_) {}
+      };
+      var applyB = document.createElement('button');
+      applyB.className = 'btn btn-primary';
+      applyB.style.cssText = 'padding:3px 8px;font-size:11px;';
+      applyB.textContent = '✅ 写入主简历框';
+      applyB.onclick = function() {
+        document.getElementById('master-resume').value = text;
+        post({ action: 'save_base_resume', text: text });
+        document.getElementById('resume-status').textContent = '✅ 已将 AI 精修内容写入主简历，可直接点「生成高频优化版 A4 PDF」';
+        applyB.textContent = '已写入 ✓';
+      };
+      bar.appendChild(copyB);
+      bar.appendChild(applyB);
+      div.appendChild(bar);
+    }
+    chatLog.appendChild(div);
+    chatLog.scrollTop = chatLog.scrollHeight;
+  }
+
+  function sendChat(msgText) {
+    var text = (msgText || chatInput.value || '').trim();
+    if (!text) return;
+    chatInput.value = '';
+    appendChatMsg('user', text);
+    chatSendBtn.disabled = true;
+    chatSendBtn.textContent = '思考中...';
+    var baseResume = (document.getElementById('master-resume').value || '').trim();
+    post({ action: 'chat_resume', baseResume: baseResume, history: chatHistory, message: text });
+    chatHistory.push({ role: 'user', content: text });
+  }
+
+  chatSendBtn.onclick = function() { sendChat(); };
+  chatInput.addEventListener('keydown', function(e) { if (e.key === 'Enter') sendChat(); });
+  document.querySelectorAll('.chat-quick').forEach(function(b) {
+    b.onclick = function() { sendChat(b.getAttribute('data-q')); };
+  });
+  document.getElementById('btn-chat-clear').onclick = function() {
+    chatHistory = [];
+    chatLog.innerHTML = '<div class="msg assistant">对话已清空，请告诉我您想如何修改或优化简历。</div>';
+  };
+
+  window.__BH_AIC_CHAT_RESULT__ = function(ok, text) {
+    chatSendBtn.disabled = false;
+    chatSendBtn.textContent = '发送';
+    if (ok) {
+      chatHistory.push({ role: 'assistant', content: text });
+      appendChatMsg('assistant', text);
+    } else {
+      appendChatMsg('assistant', '❌ ' + text);
+    }
   };
 
   post({ action: 'refresh' });

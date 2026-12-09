@@ -96,16 +96,16 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
   window.__BH_MULTI_PLATFORM_HELPER__ = true;
 
   var OUTSOURCE_RE = /软通动力|中软国际|法本|博彦|文思海辉|东软|润和软件|诚迈科技|德科|科锐|锐仕方达|中科创达|微创软件|纬创软件|汉得信息|神州信息|神州数码|宇信科技|高伟达|中科软|佰钧成|亿达|柯莱特|华路时代|易思博|科蓝|长亮科技|信雅达|南天信息|FESCO|外企德科|万宝盛华|任仕达|中智|人力派遣|劳务派遣|外包|驻场|派驻|外派|华为OD|某大型|某知名|某互联网|free岗|freelance|兼职|短期|外聘|\d+\s*个月/i;
+  var CAMPUS_RE = /校招|校园招聘|应届|202\d届|2[4-9]届|实习生?|暑期实习|寒假实习|管培生|毕业生/i;
   var SOFT_WHITELIST_RE = /前端|后端|全栈|开发|研发|架构|程序员|软件|web|h5|vue|react|angular|node|typescript|javascript|小程序|uniapp|flutter|java|python|golang|\bgo\b|rust|c\+\+|c#|php|android|ios|算法|大模型|ai|测试|qa|运维|devops|dba|数据|安全|技术|工程师/i;
   var NON_TECH_TITLE_RE = /汽车美容|汽车维修|汽车销售|汽修|美容师|美发|美甲|纹绣|洗车|贴膜|打蜡|钣金|喷漆|机修|修理工|维修工|司机|货车|代驾|外卖|快递|骑手|保安|保洁|阿姨|月嫂|育儿嫂|护工|厨师|切配|洗碗|服务员|迎宾|收银|店员|导购|理货|仓管|搬运|装卸|普工|操作工|流水线|焊工|电工|木工|水电工|泥瓦|装修工|施工员|监理|造价|土建|暖通|消防员|房产中介|置业顾问|房产销售|经纪人|保险销售|贷款|催收|电销|网销|地推|招商|加盟|商务拓展|销售代表|销售专员|客服|话务|主播|带货|助播|模特|礼仪|演艺|按摩|足疗|推拿|理疗|养生|健身教练|瑜伽|舞蹈|助教|教务|招生|课程顾问|原画|主美|美术|平面设计|美工|插画|3d建模|动画师|视频剪辑|摄影|摄像|后期|文案|新媒体运营|行政|前台|文员|助理|秘书|财务|会计|出纳|审计|税务|人事|招聘专员|法务|律师|酒店前台|酒店服务|餐饮服务|护士|医生|药师|宠物美容|养殖/i;
 
   var FUZZY_SYNONYMS = [
-    { test: /前端|web|h5|vue|react|angular|小程序|uniapp/i, add: ['前端', 'web', 'h5', 'vue', 'react', 'angular', 'typescript', 'javascript', '小程序', 'uniapp', '跨端', 'node', '全栈'] },
+    { test: /前端|web|h5|vue|react|angular|小程序|uniapp|ai全栈|全栈/i, add: ['前端', 'web', 'h5', 'vue', 'react', 'angular', 'typescript', 'javascript', '小程序', 'uniapp', '跨端', 'node', '全栈', 'ai全栈', 'ai应用', '大模型', 'agent'] },
     { test: /后端|服务端|java|golang|python|php|rust/i, add: ['后端', '服务端', 'java', 'golang', 'python', 'php', 'rust', 'node', '微服务', '全栈'] },
-    { test: /全栈/i, add: ['全栈', '前端', '后端', 'node', 'vue', 'react'] },
     { test: /测试|qa|测开/i, add: ['测试', 'qa', '测开', '自动化'] },
     { test: /运维|devops|sre/i, add: ['运维', 'devops', 'sre', '云原生'] },
-    { test: /算法|大模型|ai|llm|机器学习/i, add: ['算法', 'ai', '大模型', 'llm', 'agent', '人工智能', 'nlp', 'cv'] },
+    { test: /算法|大模型|ai|llm|机器学习/i, add: ['算法', 'ai', 'ai全栈', 'ai应用', '大模型', 'llm', 'agent', '人工智能', 'nlp', 'cv', '全栈'] },
     { test: /产品/i, add: ['产品', 'pm'] },
     { test: /设计|ui|ux/i, add: ['ui', 'ux', '交互', '视觉', '设计'] }
   ];
@@ -212,7 +212,7 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
     var style = document.createElement('style');
     style.id = 'bh-mp-style';
     style.textContent = [
-      '#bh-mp-root{position:fixed;right:18px;bottom:20px;z-index:2147483640;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;font-size:13px;color:#0f172a;}',
+      '#bh-mp-root{position:fixed;right:20px;top:74px;z-index:2147483640;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;font-size:13px;color:#0f172a;}',
       '#bh-mp-fab{cursor:pointer;padding:8px 14px;border-radius:999px;border:none;background:linear-gradient(135deg,#00bebd,#0ea5e9);color:#fff;font-weight:600;box-shadow:0 6px 18px rgba(14,165,233,.35);display:flex;align-items:center;gap:6px;}',
       '#bh-mp-panel{width:320px;background:#fff;border:1px solid #e2e8f0;border-radius:12px;box-shadow:0 12px 32px rgba(15,23,42,.18);overflow:hidden;display:none;}',
       '#bh-mp-panel.open{display:block;}',
@@ -334,6 +334,7 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
         var matchHaystack = (cleanTitle + ' ' + fullText.slice(0, 180)).toLowerCase();
         var hide = false;
         if (chkOut.checked && OUTSOURCE_RE.test(fullText)) hide = true;
+        if (!hide && CAMPUS_RE.test(cleanTitle)) hide = true;
         if (!hide && NON_TECH_TITLE_RE.test(cleanTitle) && !SOFT_WHITELIST_RE.test(cleanTitle)) hide = true;
         if (!hide && customBl.length > 0 && customBl.some(function(b) { return b && lowerFull.indexOf(b.toLowerCase()) !== -1; })) {
           hide = true;
@@ -610,7 +611,7 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
           } catch (_) {}
 
           if (j + 1 < cards.length && !stopFlag) {
-            var delay = 3000 + Math.floor(Math.random() * 3000);
+            var delay = 6500 + Math.floor(Math.random() * 5500);
             await sleepInterruptible(delay);
           }
         }
