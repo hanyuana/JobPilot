@@ -68,21 +68,50 @@ fn fetch_json_via_client(client: &BackgroundHttpClient, url: &str) -> Result<Val
     resp.json::<Value>().map_err(|e| e.to_string())
 }
 
-/// Searches GitHub Issues for live hiring posts (open issues with hiring/frontend/remote keywords).
-pub fn fetch_github_jobs(client: &BackgroundHttpClient, query: &str) -> Vec<RemoteJobItem> {
-    let kw = if query.trim().is_empty() {
-        "frontend OR 前端 OR react OR vue"
-    } else {
-        query.trim()
-    };
-    let raw_q = format!("{kw} (hiring OR 招聘 OR 远程) is:issue is:open");
-    let encoded_q: String = url::form_urlencoded::byte_serialize(raw_q.as_bytes()).collect();
-    let url = format!(
-        "https://api.github.com/search/issues?q={encoded_q}&sort=updated&order=desc&per_page=20"
-    );
-    let Ok(val) = fetch_json_via_client(client, &url) else {
-        return Vec::new();
-    };
+fn clean_markdown_summary(raw: &str) -> String {
+    let mut lines = Vec::new();
+    for line in raw.replace('\r', "").lines() {
+        let t = line.trim();
+        if t.is_empty()
+            || t.starts_with("<!--")
+            || t.starts_with("![")
+            || t.starts_with("<img")
+            || t == "---"
+        {
+            continue;
+        }
+        let stripped = t
+            .trim_start_matches('#')
+            .trim_start_matches('>')
+            .trim()
+            .replace("**", "")
+            .replace("__", "");
+        if !stripped.is_empty() {
+            lines.push(stripped);
+        }
+        if lines.len() >= 8 {
+            break;
+        }
+    }
+    lines.join("\n").chars().take(600).collect()
+}
+
+fn is_noisy_bug_issue(title: &str, labels: &[String]) -> bool {
+    let tl = title.to_lowercase();
+    let bad_title = [
+        "bug", "fix", "error", "feat:", "chore:", "refactor:", "docs:", "报错", "异常", "修复",
+        "闪退", "无法", "失败", "不生效", "按钮", "菜单", "接口报错", "样式问题", "优化建议",
+    ];
+    if bad_title.iter().any(|w| tl.contains(w)) {
+        return true;
+    }
+    let bad_labels = ["bug", "enhancement", "documentation", "invalid", "wontfix", "question"];
+    labels
+        .iter()
+        .any(|l| bad_labels.iter().any(|b| l.to_lowercase().contains(b)))
+}
+
+fn parse_github_issue_items(val: &Value, default_tag: &str) -> Vec<RemoteJobItem> {
     let Some(items) = val.get("items").and_then(Value::as_array) else {
         return Vec::new();
     };
@@ -96,22 +125,7 @@ pub fn fetch_github_jobs(client: &BackgroundHttpClient, query: &str) -> Vec<Remo
                 .and_then(Value::as_str)
                 .and_then(|s| s.split("/repos/").nth(1))
                 .unwrap_or("GitHub");
-            let body: String = item
-                .get("body")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .replace('\r', "")
-                .chars()
-                .take(800)
-                .collect();
-            let date = item
-                .get("updated_at")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .chars()
-                .take(10)
-                .collect();
-            let tags: Vec<String> = item
+            let labels: Vec<String> = item
                 .get("labels")
                 .and_then(Value::as_array)
                 .map(|arr| {
@@ -121,6 +135,24 @@ pub fn fetch_github_jobs(client: &BackgroundHttpClient, query: &str) -> Vec<Remo
                         .collect()
                 })
                 .unwrap_or_default();
+
+            if is_noisy_bug_issue(&title, &labels) {
+                return None;
+            }
+
+            let body_raw = item.get("body").and_then(Value::as_str).unwrap_or("");
+            let summary = clean_markdown_summary(body_raw);
+            let date = item
+                .get("updated_at")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .chars()
+                .take(10)
+                .collect();
+            let mut tags = labels;
+            if tags.is_empty() {
+                tags.push(default_tag.to_string());
+            }
             Some(RemoteJobItem {
                 id: format!("gh-{}", item.get("id").and_then(Value::as_u64).unwrap_or(0)),
                 source: "GitHub 招聘".to_string(),
@@ -129,12 +161,59 @@ pub fn fetch_github_jobs(client: &BackgroundHttpClient, query: &str) -> Vec<Remo
                 salary: "见贴内说明".to_string(),
                 location: "Remote / 开源直招".to_string(),
                 tags,
-                summary: body,
+                summary,
                 url: html_url,
                 date,
             })
         })
         .collect()
+}
+
+/// Searches curated GitHub Job-Board repositories + strict title-only hiring posts (no bug tracker noise).
+pub fn fetch_github_jobs(client: &BackgroundHttpClient, query: &str) -> Vec<RemoteJobItem> {
+    let kw = if query.trim().is_empty() {
+        "前端 OR frontend OR react OR vue"
+    } else {
+        query.trim()
+    };
+
+    let mut out = Vec::new();
+    let mut seen_urls = std::collections::HashSet::new();
+
+    // 1. 优先搜索精选真人招聘仓库（rebase-network/who-is-hiring、greatghoul/remote-working 等）
+    let curated_q = format!(
+        "(repo:rebase-network/who-is-hiring OR repo:greatghoul/remote-working OR repo:ruanyf/weekly) ({kw}) is:issue is:open"
+    );
+    let encoded_curated: String = url::form_urlencoded::byte_serialize(curated_q.as_bytes()).collect();
+    let curated_url = format!(
+        "https://api.github.com/search/issues?q={encoded_curated}&sort=updated&order=desc&per_page=15"
+    );
+    if let Ok(val) = fetch_json_via_client(client, &curated_url) {
+        for item in parse_github_issue_items(&val, "精选招聘仓") {
+            if seen_urls.insert(item.url.clone()) {
+                out.push(item);
+            }
+        }
+    }
+
+    // 2. 补充全站标题明确包含“招聘/诚聘/Hiring”的帖子（严格限定 in:title 并排除 bug/修复）
+    let title_q = format!(
+        "in:title (\"招聘\" OR \"诚聘\" OR \"[Hiring]\" OR \"Who is hiring\") ({kw}) -bug -fix -报错 -修复 is:issue is:open"
+    );
+    let encoded_title: String = url::form_urlencoded::byte_serialize(title_q.as_bytes()).collect();
+    let title_url = format!(
+        "https://api.github.com/search/issues?q={encoded_title}&sort=updated&order=desc&per_page=15"
+    );
+    if let Ok(val) = fetch_json_via_client(client, &title_url) {
+        for item in parse_github_issue_items(&val, "标题直招") {
+            if seen_urls.insert(item.url.clone()) {
+                out.push(item);
+            }
+        }
+    }
+
+    out.truncate(20);
+    out
 }
 
 /// Fetches global remote tech jobs from RemoteOK public API.
