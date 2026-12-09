@@ -165,8 +165,66 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     return parts.join('\n\n').trim();
   }
 
+  function arrayBufferToBase64(buf) {
+    var bytes = new Uint8Array(buf);
+    var chunk = 0x8000;
+    var parts = [];
+    for (var i = 0; i < bytes.length; i += chunk) {
+      parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + chunk)));
+    }
+    return btoa(parts.join(''));
+  }
+
+  async function tryFetchBossAttachmentPdf() {
+    var listUrls = [
+      '/wapi/zpgeek/resume/attachment/list.json',
+      '/wapi/zpgeek/geek/resume/attachment/list.json'
+    ];
+    for (var i = 0; i < listUrls.length; i++) {
+      try {
+        var r = await fetch(listUrls[i], { credentials: 'include' });
+        if (!r.ok) continue;
+        var j = await r.json();
+        var zp = j && j.zpData;
+        var list = (zp && (zp.resumeList || zp.attachmentList || zp.list)) || (Array.isArray(zp) ? zp : []);
+        if (!Array.isArray(list) || !list.length) continue;
+        var first = list[0];
+        var dlUrl = first.downloadUrl || first.previewUrl || first.fileUrl || first.url || '';
+        if (!dlUrl && first.resumeId) {
+          dlUrl = '/wapi/zpgeek/resume/attachment/download?resumeId=' + encodeURIComponent(first.resumeId);
+        }
+        if (!dlUrl) continue;
+        var pdfRes = await fetch(dlUrl, { credentials: 'include' });
+        if (!pdfRes.ok) continue;
+        var buf = await pdfRes.arrayBuffer();
+        if (buf && buf.byteLength > 200) {
+          var b64 = arrayBufferToBase64(buf);
+          postIpc({
+            kind: 'boss:resume-pdf-synced',
+            base64Pdf: b64,
+            fileName: String(first.showName || first.name || 'BOSS附件简历.pdf')
+          });
+          return true;
+        }
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  window.__BH_APPLY_RESUME_TEXT__ = function(text) {
+    if (!text) return;
+    localStorage.setItem(RESUME_KEY, text);
+    var ta = document.getElementById('c-resume');
+    if (ta) ta.value = text;
+  };
+
   window.__BH_FETCH_BOSS_RESUME__ = async function() {
     try {
+      // 1. 优先尝试直接读取 BOSS 上传的 PDF 附件简历
+      var gotPdf = await tryFetchBossAttachmentPdf();
+      if (gotPdf) return;
+
+      // 2. 其次读取 BOSS 在线简历结构化接口
       var endpoints = [
         '/wapi/zpgeek/resume/detail.json',
         '/wapi/zpgeek/resume/baseinfo.json',
@@ -193,16 +251,14 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         if (domText.length >= 20) text = domText.slice(0, 8000);
       }
       if (text && text.length >= 20) {
-        localStorage.setItem(RESUME_KEY, text);
-        var ta = document.getElementById('c-resume');
-        if (ta) ta.value = text;
+        window.__BH_APPLY_RESUME_TEXT__(text);
         postIpc({ kind: 'boss:resume-synced', ok: true, text: text });
       } else {
         postIpc({
           kind: 'boss:resume-synced',
           ok: false,
           text: '',
-          error: '未能自动读到 BOSS 在线简历（请确认已登录 BOSS 直聘，或先点顶部菜单「导航 → 我的简历」打开在线简历页后再试）'
+          error: '未能自动读到 BOSS 简历，请点击「📂 导入本地简历 (PDF/Word)」直接导入您电脑上的附件简历！'
         });
       }
     } catch (err) {
@@ -485,9 +541,9 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           '</div>' +
         '</div>' +
         '<div class="bh-pane" data-pane="resume">' +
-          '<div class="bh-chk-row"><button type="button" class="bh-btn primary" id="p-sync-resume">🔄 一键读取 BOSS 在线简历</button><span style="font-size:12px;color:#6e6e73;">自动读取您的 BOSS 在线简历，与仪表盘同步</span></div>' +
+          '<div class="bh-chk-row"><button type="button" class="bh-btn primary" id="p-sync-resume">🔄 读取 BOSS 简历</button><button type="button" class="bh-btn" id="p-import-resume">📂 导入本地 PDF/Word 简历</button><span style="font-size:12px;color:#6e6e73;">自动与仪表盘同步</span></div>' +
           '<div class="bh-field"><label>原始简历正文（本地安全存储，点击顶部“定制当前岗位 PDF 简历”时由 AI 严格基于真实经历生成 A4 PDF）</label>' +
-          '<textarea class="bh-txt" id="c-resume" placeholder="点击上方「一键读取 BOSS 在线简历」或手动粘贴简历内容..."></textarea></div>' +
+          '<textarea class="bh-txt" id="c-resume" placeholder="点击上方读取 BOSS 简历或导入本地 PDF/Word 简历..."></textarea></div>' +
         '</div>' +
       '</div>';
 
@@ -585,14 +641,15 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     $('#p-sync-resume').onclick = async function() {
       var btn = $('#p-sync-resume');
       btn.disabled = true;
-      btn.textContent = '⏳ 正在读取 BOSS 在线简历...';
-      setLog('正在从 BOSS 直聘读取您的在线简历...');
+      btn.textContent = '⏳ 正在读取...';
+      setLog('正在从 BOSS 直聘读取简历...');
       await window.__BH_FETCH_BOSS_RESUME__();
       btn.disabled = false;
-      btn.textContent = '🔄 一键读取 BOSS 在线简历';
-      if (($('#c-resume').value || '').trim().length >= 20) {
-        setLog('✅ 已读取并保存 BOSS 在线简历');
-      }
+      btn.textContent = '🔄 读取 BOSS 简历';
+    };
+    $('#p-import-resume').onclick = function() {
+      setLog('请选择本地 PDF / DOCX / TXT 附件简历...');
+      postIpc({ kind: 'resume:import-local' });
     };
 
     $('#p-test-ai').onclick = async function() {

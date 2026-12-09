@@ -34,9 +34,10 @@ use crate::bridge::{
 use crate::comctx::ComctxProvider;
 use crate::dashboard::{format_dashboard_render_js, DashboardIpcMessage, DASHBOARD_HTML};
 use crate::dialogs::{
-    show_message_box, show_open_backup_dialog, show_save_backup_dialog, show_save_csv_dialog,
-    show_save_pdf_dialog,
+    show_message_box, show_open_backup_dialog, show_open_resume_dialog, show_save_backup_dialog,
+    show_save_csv_dialog, show_save_pdf_dialog,
 };
+use crate::resume_parser::{extract_text_from_pdf_bytes, extract_text_from_resume_file};
 use crate::http_client::BackgroundHttpClient;
 use crate::image_store::ImageStore;
 use crate::installer::{create_desktop_shortcut_for_current_exe, export_editable_extension_dir};
@@ -493,6 +494,42 @@ pub fn run_desktop_app() -> Result<()> {
                 }
                 IpcRequest::ResumeSynced { ok, text, error } => {
                     let _ = ipc_proxy.send_event(UserEvent::BossResumeSynced { ok, text, error });
+                }
+                IpcRequest::ResumePdfSynced {
+                    base64_pdf,
+                    file_name: _,
+                } => {
+                    let proxy_clone = ipc_proxy.clone();
+                    thread::spawn(move || {
+                        use base64::Engine;
+                        let result = base64::engine::general_purpose::STANDARD
+                            .decode(base64_pdf.trim())
+                            .map_err(|e| format!("解码 PDF 数据失败: {e}"))
+                            .and_then(|bytes| {
+                                extract_text_from_pdf_bytes(&bytes).map_err(|e| e.to_string())
+                            });
+                        match result {
+                            Ok(text) => {
+                                let _ = proxy_clone.send_event(UserEvent::BossResumeSynced {
+                                    ok: true,
+                                    text,
+                                    error: None,
+                                });
+                            }
+                            Err(err) => {
+                                let _ = proxy_clone.send_event(UserEvent::BossResumeSynced {
+                                    ok: false,
+                                    text: String::new(),
+                                    error: Some(err),
+                                });
+                            }
+                        }
+                    });
+                }
+                IpcRequest::ImportLocalResume => {
+                    let _ = ipc_proxy.send_event(UserEvent::DashboardAction(
+                        DashboardIpcMessage::ImportLocalResume,
+                    ));
                 }
             }
         })
@@ -1303,6 +1340,39 @@ pub fn run_desktop_app() -> Result<()> {
                         let js = "window.__BH_FETCH_BOSS_RESUME__ && window.__BH_FETCH_BOSS_RESUME__();".to_string();
                         let _ = proxy.send_event(UserEvent::EvaluateMainJs(js));
                     }
+                    DashboardIpcMessage::ImportLocalResume => {
+                        let proxy_clone = proxy.clone();
+                        thread::spawn(move || {
+                            if let Some(path) = show_open_resume_dialog() {
+                                match extract_text_from_resume_file(&path) {
+                                    Ok(text) => {
+                                        let _ = proxy_clone.send_event(
+                                            UserEvent::BossResumeSynced {
+                                                ok: true,
+                                                text,
+                                                error: None,
+                                            },
+                                        );
+                                    }
+                                    Err(err) => {
+                                        let _ = proxy_clone.send_event(
+                                            UserEvent::BossResumeSynced {
+                                                ok: false,
+                                                text: String::new(),
+                                                error: Some(err.to_string()),
+                                            },
+                                        );
+                                    }
+                                }
+                            } else {
+                                let _ = proxy_clone.send_event(UserEvent::BossResumeSynced {
+                                    ok: false,
+                                    text: String::new(),
+                                    error: Some("canceled".to_string()),
+                                });
+                            }
+                        });
+                    }
                     DashboardIpcMessage::SaveBaseResume { text } => {
                         let _ = storage.storage_set("local:base-resume", serde_json::Value::String(text));
                         let _ = storage.flush();
@@ -1315,6 +1385,12 @@ pub fn run_desktop_app() -> Result<()> {
                             serde_json::Value::String(text.clone()),
                         );
                         let _ = storage.flush();
+                        if let Ok(t_json) = serde_json::to_string(&text) {
+                            let boss_js = format!(
+                                "window.__BH_APPLY_RESUME_TEXT__ && window.__BH_APPLY_RESUME_TEXT__({t_json});"
+                            );
+                            let _ = proxy.send_event(UserEvent::EvaluateMainJs(boss_js));
+                        }
                     }
                     if platform_webviews.contains_key(&PlatformTab::Dashboard) {
                         let text_json =

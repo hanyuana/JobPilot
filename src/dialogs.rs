@@ -162,6 +162,49 @@ pub fn show_save_csv_dialog(default_file_name: &str) -> Option<PathBuf> {
     }
 }
 
+/// Shows a native Windows Open File Dialog for selecting a local resume file (`.pdf`, `.docx`, `.txt`, `.md`).
+pub fn show_open_resume_dialog() -> Option<PathBuf> {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::UI::Controls::Dialogs::{
+            GetOpenFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST,
+            OPENFILENAMEW,
+        };
+
+        let mut file_buf = vec![0u16; 1024];
+        let filter: Vec<u16> =
+            "简历文件 (*.pdf;*.docx;*.txt;*.md)\0*.pdf;*.docx;*.txt;*.md\0PDF 简历 (*.pdf)\0*.pdf\0Word 简历 (*.docx)\0*.docx\0所有文件 (*.*)\0*.*\0\0"
+                .encode_utf16()
+                .collect();
+        let title: Vec<u16> = "选择本地附件简历 (PDF / Word / TXT)\0".encode_utf16().collect();
+
+        let mut ofn: OPENFILENAMEW = std::mem::zeroed();
+        ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+        ofn.lpstrFilter = filter.as_ptr();
+        ofn.lpstrFile = file_buf.as_mut_ptr();
+        ofn.nMaxFile = file_buf.len() as u32;
+        ofn.lpstrTitle = title.as_ptr();
+        ofn.Flags = OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
+
+        if GetOpenFileNameW(&mut ofn) != 0 {
+            let nul_pos = file_buf
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(file_buf.len());
+            let path_str = String::from_utf16_lossy(&file_buf[..nul_pos]);
+            if !path_str.is_empty() {
+                return Some(PathBuf::from(path_str));
+            }
+        }
+        None
+    }
+
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 /// Shows a native Windows Open File Dialog for selecting a `.zip` backup to restore.
 pub fn show_open_backup_dialog() -> Option<PathBuf> {
     #[cfg(windows)]

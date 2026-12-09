@@ -78,6 +78,15 @@ pub enum IpcRequest {
         #[serde(default)]
         error: Option<String>,
     },
+    #[serde(rename = "boss:resume-pdf-synced")]
+    ResumePdfSynced {
+        #[serde(rename = "base64Pdf", default)]
+        base64_pdf: String,
+        #[serde(default)]
+        file_name: String,
+    },
+    #[serde(rename = "resume:import-local")]
+    ImportLocalResume,
 }
 
 /// Locates an external `resources/extension` directory if present next to the executable.

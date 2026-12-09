@@ -19,6 +19,7 @@ pub enum DashboardIpcMessage {
         base_resume: String,
     },
     SyncBossResume,
+    ImportLocalResume,
     SaveBaseResume {
         #[serde(default)]
         text: String,
@@ -237,7 +238,8 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
       <textarea id="dash-resume" style="min-height:110px;" placeholder="粘贴您的基本信息、核心技能、工作与项目经历、教育背景（自动保存在本地）..."></textarea>
     </div>
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-      <button class="btn btn-ghost" id="btn-sync-boss-resume">🔄 一键读取 BOSS 在线简历</button>
+      <button class="btn btn-ghost" id="btn-sync-boss-resume">🔄 读取 BOSS 简历(在线/附件)</button>
+      <button class="btn btn-ghost" id="btn-import-local-resume">📂 导入本地简历 (PDF/Word)</button>
       <button class="btn btn-primary" id="btn-ai-opt">✨ AI 根据高频要求优化简历</button>
       <button class="btn btn-ghost" id="btn-ai-opt-pdf">📄 生成高频优化版 A4 PDF 简历</button>
       <button class="btn btn-ghost" id="btn-copy-ai" style="display:none;">📋 复制优化建议</button>
@@ -385,24 +387,36 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
 
   window.__BH_DASH_RESUME_SYNCED__ = function(ok, text, err) {
     var btn = document.getElementById('btn-sync-boss-resume');
+    var btnLocal = document.getElementById('btn-import-local-resume');
     var st = document.getElementById('ai-opt-status');
     btn.disabled = false;
-    btn.textContent = '🔄 一键读取 BOSS 在线简历';
+    btn.textContent = '🔄 读取 BOSS 简历(在线/附件)';
+    btnLocal.disabled = false;
+    btnLocal.textContent = '📂 导入本地简历 (PDF/Word)';
     if (ok && text) {
       document.getElementById('dash-resume').value = text;
       localStorage.setItem('__BH_DASH_RESUME__', text);
       localStorage.setItem('__BH_NATIVE_BASE_RESUME_V1__', text);
-      st.textContent = '✅ 已成功读取 BOSS 在线简历（' + text.length + ' 字），可直接点 AI 优化';
+      st.textContent = '✅ 已成功导入简历（' + text.length + ' 字），可直接点 AI 优化';
+    } else if (err !== 'canceled') {
+      st.textContent = '❌ ' + (err || '读取失败，可点「导入本地简历」直接选择 PDF/Word 文件');
     } else {
-      st.textContent = '❌ ' + (err || '读取失败，请确认已在 BOSS 直聘登录');
+      st.textContent = '';
     }
   };
 
   document.getElementById('btn-sync-boss-resume').onclick = function() {
     this.disabled = true;
     this.textContent = '⏳ 正在读取...';
-    document.getElementById('ai-opt-status').textContent = '正在从 BOSS 直聘读取您的在线简历...';
+    document.getElementById('ai-opt-status').textContent = '正在从 BOSS 直聘读取在线简历 / 附件简历...';
     post({ action: 'sync_boss_resume' });
+  };
+
+  document.getElementById('btn-import-local-resume').onclick = function() {
+    this.disabled = true;
+    this.textContent = '⏳ 解析中...';
+    document.getElementById('ai-opt-status').textContent = '请选择本地 PDF / DOCX / TXT 附件简历...';
+    post({ action: 'import_local_resume' });
   };
 
   window.__BH_DASH_AI_RESULT__ = function(ok, text) {
