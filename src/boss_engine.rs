@@ -102,12 +102,14 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     cb(result);
   };
 
+  var uiRefreshStat = null;
   window.__BH_SYNC_RUNTIME_CONFIG__ = function(rc) {
     if (!rc) return;
     runtimeCfg.customBlacklist = Array.isArray(rc.customBlacklist) ? rc.customBlacklist : [];
     runtimeCfg.appliedCompanies = Array.isArray(rc.appliedCompanies) ? rc.appliedCompanies : [];
     if (rc.dailyLimit) runtimeCfg.dailyLimit = Number(rc.dailyLimit) || 80;
     if (rc.todayCount != null) runtimeCfg.todayCount = Number(rc.todayCount) || 0;
+    if (typeof uiRefreshStat === 'function') uiRefreshStat();
   };
 
   function normCompany(s) {
@@ -571,6 +573,62 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     var deliveredCards = new WeakSet();
     var roundVisited = new WeakSet();
 
+    function updateStatPill() {
+      var today = Math.max(runtimeCfg.todayCount || 0, sentCount);
+      var lim = runtimeCfg.dailyLimit || 80;
+      statPill.textContent = '今日已投 ' + today + '/' + lim + ' · 本轮 ' + sentCount + ' · 跳过 ' + skipCount;
+    }
+    uiRefreshStat = updateStatPill;
+    updateStatPill();
+
+    function findBossNextPageBtn() {
+      var sels = [
+        '.options-pages a:not(.disabled) .ui-icon-arrow-right',
+        '.options-pages .next:not(.disabled)',
+        '.pagination-area .next:not(.disabled)',
+        'a.next:not(.disabled)'
+      ];
+      for (var i = 0; i < sels.length; i++) {
+        var el = document.querySelector(sels[i]);
+        if (el && el.offsetParent !== null) {
+          return el.closest('a,button') || el;
+        }
+      }
+      return null;
+    }
+
+    function scrollJobListDown(cards) {
+      var containers = document.querySelectorAll('.rec-job-list,.job-list-container,.search-job-result,.job-list-box');
+      for (var i = 0; i < containers.length; i++) {
+        try { containers[i].scrollTop = containers[i].scrollHeight; } catch (_) {}
+      }
+      if (cards && cards.length > 0) {
+        try { cards[cards.length - 1].scrollIntoView({ behavior: 'smooth', block: 'end' }); } catch (_) {}
+      }
+      window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+    }
+
+    function triggerNextRoundFeed() {
+      // 优先点击“推荐/最新”或“搜索”按钮刷新下一批职位（不刷新整页，保留自动投递状态）
+      var searchBtn = document.querySelector('.search-btn,button.btn-search,.job-search-box .search-btn');
+      if (searchBtn && searchBtn.offsetParent !== null) {
+        searchBtn.click();
+        return '搜索刷新';
+      }
+      var tabBtns = Array.from(document.querySelectorAll('.c-expect-select .expect-item,.expect-list .expect-item,.recommend-tab-item'));
+      var otherTab = tabBtns.find(function(b) { return b.offsetParent !== null && !b.classList.contains('active'); });
+      if (otherTab) {
+        otherTab.click();
+        return '切换期望/推荐';
+      }
+      var activeTab = tabBtns.find(function(b) { return b.offsetParent !== null && b.classList.contains('active'); });
+      if (activeTab) {
+        activeTab.click();
+        return '刷新当前期望';
+      }
+      return null;
+    }
+
     function markCard(card, ok, reason) {
       var titleEl = card.querySelector('.job-name,.job-title');
       if (!titleEl) return;
@@ -729,6 +787,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       setLog(incCheck.length > 0 ? ('已锁定目标词：' + incCheck.join('/')) : ('已按期望保护启动：' + detectedExpect));
 
       var noNewRounds = 0;
+      var autoRound = 1;
       while (!stopFlag) {
         if (detectCaptchaVisible()) {
           postIpc({ kind: 'boss:verification-required', message: 'BOSS 直聘触发安全验证，请手动完成后继续' });
@@ -744,14 +803,41 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         var nextCard = cards.find(function(c) { return !deliveredCards.has(c) && !roundVisited.has(c) && c.offsetParent !== null; });
 
         if (!nextCard) {
-          if (!cfg.autoNextPage || noNewRounds >= 4) {
+          if (!cfg.autoNextPage) {
             setLog('本轮职位已全部处理完毕');
             break;
           }
-          noNewRounds++;
-          setLog('正在滚动加载更多职位...');
-          window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
-          await sleepInterruptible(2200);
+          var nextBtn = findBossNextPageBtn();
+          if (nextBtn) {
+            noNewRounds = 0;
+            setLog('📄 正在自动翻下一页...');
+            nextBtn.click();
+            await sleepInterruptible(3000);
+            continue;
+          }
+          if (noNewRounds < 3) {
+            noNewRounds++;
+            setLog('正在滚动加载更多职位 (' + noNewRounds + '/3)...');
+            scrollJobListDown(cards);
+            await sleepInterruptible(2200);
+            continue;
+          }
+          // 连续滚动无新职位 -> 自动刷新/切换开启下一轮（最多连续 5 轮防死循环）
+          if (autoRound >= 5) {
+            setLog('已完成 5 轮自动扫描，暂未发现更多新岗位');
+            break;
+          }
+          var actionLabel = triggerNextRoundFeed();
+          if (!actionLabel) {
+            setLog('本轮职位已全部处理完毕（可切换搜索词后继续）');
+            break;
+          }
+          autoRound++;
+          noNewRounds = 0;
+          roundVisited = new WeakSet();
+          setLog('🔄 第 ' + autoRound + ' 轮：已通过「' + actionLabel + '」加载下一批职位...');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          await sleepInterruptible(3200);
           continue;
         }
 
@@ -768,14 +854,14 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           if (cfg.filterHeadhunter && meta.goldHunter === 1) {
             skipCount++;
             markCard(nextCard, false, '跳过:猎头岗');
-            statPill.textContent = '已投 ' + sentCount + ' · 跳过 ' + skipCount;
+            updateStatPill();
             continue;
           }
         }
         if (cfg.filterHeadhunter && nextCard.querySelector('[class*="hunter"],[class*="headhunter"]')) {
           skipCount++;
           markCard(nextCard, false, '跳过:猎头岗');
-          statPill.textContent = '已投 ' + sentCount + ' · 跳过 ' + skipCount;
+          updateStatPill();
           continue;
         }
 
@@ -783,7 +869,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         if (preSkip) {
           skipCount++;
           markCard(nextCard, false, '跳过:' + preSkip);
-          statPill.textContent = '已投 ' + sentCount + ' · 跳过 ' + skipCount;
+          updateStatPill();
           continue;
         }
 
@@ -808,7 +894,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         if (detailSkip) {
           skipCount++;
           markCard(nextCard, false, '拦截:' + detailSkip);
-          statPill.textContent = '已投 ' + sentCount + ' · 跳过 ' + skipCount;
+          updateStatPill();
           continue;
         }
         var chatBtn = document.querySelector('.job-detail-box .op-btn-chat,.job-detail-header .btn-startchat,a.op-btn-chat');
@@ -817,14 +903,14 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           deliveredCards.add(nextCard);
           skipCount++;
           markCard(nextCard, false, '已沟通');
-          statPill.textContent = '已投 ' + sentCount + ' · 跳过 ' + skipCount;
+          updateStatPill();
           continue;
         }
 
         if (cfg.filterInactive && /本月活跃|半年前|较久|年前/.test(detail.activeTime)) {
           skipCount++;
           markCard(nextCard, false, '不活跃');
-          statPill.textContent = '已投 ' + sentCount + ' · 跳过 ' + skipCount;
+          updateStatPill();
           continue;
         }
 
@@ -842,13 +928,13 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
             if (amapRes.straightKm != null && amapRes.straightKm > cfg.amapMaxStraightKm) {
               skipCount++;
               markCard(nextCard, false, '距离' + amapRes.straightKm + 'km超限');
-              statPill.textContent = '已投 ' + sentCount + ' · 跳过 ' + skipCount;
+              updateStatPill();
               continue;
             }
             if (amapRes.commuteMinutes != null && amapRes.commuteMinutes > cfg.amapMaxMinutes) {
               skipCount++;
               markCard(nextCard, false, '通勤' + amapRes.commuteMinutes + '分超限');
-              statPill.textContent = '已投 ' + sentCount + ' · 跳过 ' + skipCount;
+              updateStatPill();
               continue;
             }
           }
@@ -869,7 +955,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
             if (score < cfg.aiMinScore) {
               skipCount++;
               markCard(nextCard, false, 'AI ' + score + '分跳过');
-              statPill.textContent = '已投 ' + sentCount + ' · 跳过 ' + skipCount;
+              updateStatPill();
               continue;
             }
           }
@@ -880,7 +966,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         deliveredCards.add(nextCard);
         sentCount++;
         markCard(nextCard, true, '✓ 已投递');
-        statPill.textContent = '已投 ' + sentCount + ' · 跳过 ' + skipCount;
+        updateStatPill();
         var recordedCompany = (meta && meta.brandName) || compText || detail.company;
         setLog('✅ 已投递：' + (recordedCompany || '目标公司') + ' · ' + realTitle);
         postIpc({
