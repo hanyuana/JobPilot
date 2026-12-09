@@ -18,6 +18,7 @@ pub mod notify;
 pub mod pdf;
 pub mod power_hotkey;
 pub mod proxy;
+pub mod remote_hub;
 pub mod resume_parser;
 pub mod single_instance;
 pub mod storage;

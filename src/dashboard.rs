@@ -258,6 +258,12 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
           <option value="BOSS 直聘">BOSS 直聘</option>
           <option value="猎聘">猎聘</option>
           <option value="智联招聘">智联招聘</option>
+          <option value="脉脉">脉脉</option>
+          <option value="拉勾">拉勾</option>
+          <option value="领英 LinkedIn">领英 LinkedIn</option>
+          <option value="GitHub 招聘">GitHub 招聘</option>
+          <option value="V2EX 酷工作">V2EX 酷工作</option>
+          <option value="RemoteOK">RemoteOK</option>
           <option value="国聘">国聘</option>
           <option value="应届生求职网">应届生求职网</option>
           <option value="前程无忧 51Job">前程无忧 51Job</option>
@@ -281,9 +287,13 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
   var PLATFORMS = [
     { id: 'boss', name: 'BOSS 直聘', color: '#00bebd' },
     { id: 'liepin', name: '猎聘', color: '#ff6600' },
+    { id: 'zhaopin', name: '智联招聘', color: '#2563eb' },
+    { id: 'maimai', name: '脉脉', color: '#0284c7' },
+    { id: 'lagou', name: '拉勾', color: '#00b38a' },
+    { id: 'linkedin', name: '领英 LinkedIn', color: '#0a66c2' },
+    { id: 'remotehub', name: 'GitHub 招聘', color: '#7c3aed' },
     { id: 'iguopin', name: '国聘', color: '#d93025' },
     { id: 'yingjiesheng', name: '应届生求职网', color: '#65a30d' },
-    { id: 'zhaopin', name: '智联招聘', color: '#2563eb' },
     { id: 'job51', name: '前程无忧 51Job', color: '#f97316' }
   ];
   var currentProxyMode = 'split';

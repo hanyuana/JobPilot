@@ -59,6 +59,37 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
       doneBtnRe: /(已申请|已投递)/,
       confirmModalRe: /^(确认投递|立即申请|确定)$/
     };
+  } else if (host === 'maimai.cn' || host.endsWith('.maimai.cn')) {
+    platform = {
+      name: '脉脉',
+      cardSelectors: '[class*="job-card"],[class*="jobItem"],.job-list-item,.card-item',
+      titleSelectors: '[class*="job-name"],[class*="jobTitle"],a[href*="/job"],h3,h4',
+      companySelectors: '[class*="company"],[class*="org"],[class*="brand"]',
+      applyBtnRe: /^(立即沟通|聊一聊|投递简历|立即投递|申请职位|和TA聊聊)$/,
+      doneBtnRe: /(已沟通|已投递|已申请|继续沟通)/,
+      confirmModalRe: /^(确认投递|发送简历|确定|确认)$/
+    };
+  } else if (host === 'lagou.com' || host.endsWith('.lagou.com')) {
+    platform = {
+      name: '拉勾',
+      cardSelectors: '[class*="item__"],.con_list_item,.job-card,.position-card',
+      titleSelectors: '[class*="p-top"] a,.position_link,a[href*="/jobs/"]',
+      companySelectors: '[class*="company-name"] a,.company_name a,[class*="company"]',
+      applyBtnRe: /^(投个简历|立即投递|投递简历|聊一聊|立即沟通|申请职位)$/,
+      doneBtnRe: /(已投递|已沟通|已申请)/,
+      confirmModalRe: /^(确认投递|投递简历|确定|确认)$/
+    };
+  } else if (host === 'linkedin.com' || host.endsWith('.linkedin.com')) {
+    platform = {
+      name: '领英 LinkedIn',
+      safeSemiAuto: true,
+      cardSelectors: '.jobs-search-results__list-item,.job-card-container,li[data-occludable-job-id]',
+      titleSelectors: '.job-card-list__title,.job-card-container__link,a[href*="/jobs/view/"]',
+      companySelectors: '.job-card-container__primary-description,.artdeco-entity-lockup__subtitle',
+      applyBtnRe: /^(Easy Apply|简易申请|Apply|立即申请)$/i,
+      doneBtnRe: /(Applied|已申请)/i,
+      confirmModalRe: /^(Submit application|提交申请)$/i
+    };
   }
 
   if (!platform) return;
@@ -222,8 +253,8 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
         '<div class="bh-mp-row"><label style="display:flex;align-items:center;gap:4px;cursor:pointer;font-size:12px;"><input id="bh-mp-ai-en" type="checkbox"> 🤖 AI筛选打分</label><span style="font-size:12px;color:#64748b;">最低分</span><input id="bh-mp-ai-min" class="bh-mp-input" type="number" min="1" max="100" value="65" style="flex:0 0 54px;min-width:54px;padding:3px 6px;"></div>' +
         '<div class="bh-mp-row"><input id="bh-mp-kw" class="bh-mp-input" type="text" placeholder="目标岗位词(模糊匹配,如 前端开发)"></div>' +
         '<div class="bh-mp-row">' +
-          '<button id="bh-mp-batch" type="button" class="bh-mp-btn primary">▶ 开始 AI 自动投递</button>' +
-          '<span id="bh-mp-batch-status" class="bh-mp-stat"></span>' +
+          '<button id="bh-mp-batch" type="button" class="bh-mp-btn primary">' + (platform.safeSemiAuto ? '🛡️ 半自动定位下一岗' : '▶ 开始 AI 自动投递') + '</button>' +
+          '<span id="bh-mp-batch-status" class="bh-mp-stat">' + (platform.safeSemiAuto ? '领英防封保护模式' : '') + '</span>' +
         '</div>' +
         '<div class="bh-mp-row">' +
           '<button id="bh-mp-ai-score" type="button" class="bh-mp-btn">AI 匹配分析</button>' +
@@ -560,8 +591,15 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
             markCardAi(card, true, 'AI ' + score + '分✓');
           }
 
-          // 3. 点击投递并自动处理猎聘/智联的简历确认弹窗
+          // 3. 点击投递并自动处理简历确认弹窗（领英为防封号采用半自动高亮确认模式）
           try {
+            if (platform.safeSemiAuto) {
+              card.style.outline = '2px solid #0a66c2';
+              batchStatus.textContent = '已高亮匹配岗，请人工确认 Easy Apply（防领英封号）';
+              postIpc({ kind: 'delivery:record', platform: platform.name, company: compName, jobTitle: jobTitle, jobDesc: cardText.slice(0, 1000) });
+              stopFlag = true;
+              break;
+            }
             applyBtn.click();
             await handlePostApplyModal();
             deliveredCards.add(card);
@@ -588,7 +626,7 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
 
       running = false;
       batchBtn.className = 'bh-mp-btn primary';
-      batchBtn.textContent = '▶ 开始 AI 自动投递';
+      batchBtn.textContent = platform.safeSemiAuto ? '🛡️ 半自动定位下一岗' : '▶ 开始 AI 自动投递';
       if (!batchStatus.textContent) {
         batchStatus.textContent = '完成（已投 ' + totalClicked + ' · 跳过 ' + totalSkipped + '）';
       }

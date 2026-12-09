@@ -3,7 +3,8 @@ use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::Rect;
 
 use crate::url_policy::{
-    IGUOPIN_URL, JOB51_URL, LIEPIN_URL, START_URL, YINGJIESHENG_URL, ZHAOPIN_URL,
+    IGUOPIN_URL, JOB51_URL, LAGOU_URL, LIEPIN_URL, LINKEDIN_URL, MAIMAI_URL, START_URL,
+    YINGJIESHENG_URL, ZHAOPIN_URL,
 };
 
 pub const TAB_BAR_HEIGHT: f64 = 44.0;
@@ -13,20 +14,28 @@ pub const TAB_BAR_HEIGHT: f64 = 44.0;
 pub enum PlatformTab {
     Boss,
     Liepin,
+    Zhaopin,
+    Maimai,
+    Lagou,
+    LinkedIn,
+    RemoteHub,
     IGuopin,
     Yingjiesheng,
-    Zhaopin,
     Job51,
     Dashboard,
 }
 
 impl PlatformTab {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 11] = [
         Self::Boss,
         Self::Liepin,
+        Self::Zhaopin,
+        Self::Maimai,
+        Self::Lagou,
+        Self::LinkedIn,
+        Self::RemoteHub,
         Self::IGuopin,
         Self::Yingjiesheng,
-        Self::Zhaopin,
         Self::Job51,
         Self::Dashboard,
     ];
@@ -35,9 +44,13 @@ impl PlatformTab {
         match self {
             Self::Boss => "boss",
             Self::Liepin => "liepin",
+            Self::Zhaopin => "zhaopin",
+            Self::Maimai => "maimai",
+            Self::Lagou => "lagou",
+            Self::LinkedIn => "linkedin",
+            Self::RemoteHub => "remotehub",
             Self::IGuopin => "iguopin",
             Self::Yingjiesheng => "yingjiesheng",
-            Self::Zhaopin => "zhaopin",
             Self::Job51 => "job51",
             Self::Dashboard => "dashboard",
         }
@@ -47,9 +60,13 @@ impl PlatformTab {
         match id {
             "boss" => Some(Self::Boss),
             "liepin" => Some(Self::Liepin),
+            "zhaopin" => Some(Self::Zhaopin),
+            "maimai" => Some(Self::Maimai),
+            "lagou" => Some(Self::Lagou),
+            "linkedin" => Some(Self::LinkedIn),
+            "remotehub" => Some(Self::RemoteHub),
             "iguopin" => Some(Self::IGuopin),
             "yingjiesheng" => Some(Self::Yingjiesheng),
-            "zhaopin" => Some(Self::Zhaopin),
             "job51" => Some(Self::Job51),
             "dashboard" => Some(Self::Dashboard),
             _ => None,
@@ -60,9 +77,13 @@ impl PlatformTab {
         match self {
             Self::Boss => "BOSS 直聘",
             Self::Liepin => "猎聘",
+            Self::Zhaopin => "智联招聘",
+            Self::Maimai => "脉脉",
+            Self::Lagou => "拉勾",
+            Self::LinkedIn => "领英 LinkedIn",
+            Self::RemoteHub => "GitHub/远程岗",
             Self::IGuopin => "国聘",
             Self::Yingjiesheng => "应届生",
-            Self::Zhaopin => "智联招聘",
             Self::Job51 => "前程无忧",
             Self::Dashboard => "总览与设置",
         }
@@ -72,9 +93,13 @@ impl PlatformTab {
         match self {
             Self::Boss => "BossHelper",
             Self::Liepin => "BossHelper - 猎聘",
+            Self::Zhaopin => "BossHelper - 智联招聘",
+            Self::Maimai => "BossHelper - 脉脉",
+            Self::Lagou => "BossHelper - 拉勾",
+            Self::LinkedIn => "BossHelper - 领英 LinkedIn",
+            Self::RemoteHub => "BossHelper - GitHub / 远程岗聚合",
             Self::IGuopin => "BossHelper - 国聘",
             Self::Yingjiesheng => "BossHelper - 应届生求职网",
-            Self::Zhaopin => "BossHelper - 智联招聘",
             Self::Job51 => "BossHelper - 前程无忧 51Job",
             Self::Dashboard => "BossHelper - 总览与设置",
         }
@@ -84,12 +109,21 @@ impl PlatformTab {
         match self {
             Self::Boss => START_URL,
             Self::Liepin => LIEPIN_URL,
+            Self::Zhaopin => ZHAOPIN_URL,
+            Self::Maimai => MAIMAI_URL,
+            Self::Lagou => LAGOU_URL,
+            Self::LinkedIn => LINKEDIN_URL,
+            Self::RemoteHub => "about:blank",
             Self::IGuopin => IGUOPIN_URL,
             Self::Yingjiesheng => YINGJIESHENG_URL,
-            Self::Zhaopin => ZHAOPIN_URL,
             Self::Job51 => JOB51_URL,
             Self::Dashboard => "about:blank",
         }
+    }
+
+    /// Overseas platforms (like LinkedIn) should follow the system proxy instead of forced direct.
+    pub fn uses_system_proxy(self) -> bool {
+        matches!(self, Self::LinkedIn)
     }
 }
 
@@ -148,16 +182,18 @@ pub const TAB_BAR_HTML: &str = r#"<!DOCTYPE html>
     border-bottom: 1px solid rgba(0, 0, 0, 0.08);
   }
   .tabs {
-    display: flex; align-items: center; gap: 4px;
+    display: flex; align-items: center; gap: 3px;
     padding: 3px; border-radius: 10px;
     background: rgba(0, 0, 0, 0.045);
+    overflow-x: auto; scrollbar-width: none; flex: 1; min-width: 0;
   }
+  .tabs::-webkit-scrollbar { display: none; }
   .tab {
-    position: relative;
-    display: inline-flex; align-items: center; gap: 6px;
-    height: 30px; padding: 0 12px; border: none; border-radius: 7px;
+    position: relative; flex-shrink: 0; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 5px;
+    height: 30px; padding: 0 10px; border: none; border-radius: 7px;
     background: transparent; color: #515154;
-    font-size: 12.5px; font-weight: 500; letter-spacing: 0.1px;
+    font-size: 12px; font-weight: 500; letter-spacing: 0.1px;
     cursor: pointer; transition: all 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
   }
   .tab:hover { color: #1d1d1f; background: rgba(255, 255, 255, 0.55); }
@@ -204,9 +240,13 @@ pub const TAB_BAR_HTML: &str = r#"<!DOCTYPE html>
     <div class="tabs" id="tabs">
       <button class="tab active loaded" data-tab="boss" style="--accent:#00bebd"><span class="dot"></span>BOSS 直聘</button>
       <button class="tab" data-tab="liepin" style="--accent:#ff6600"><span class="dot"></span>猎聘</button>
+      <button class="tab" data-tab="zhaopin" style="--accent:#2563eb"><span class="dot"></span>智联招聘</button>
+      <button class="tab" data-tab="maimai" style="--accent:#0284c7"><span class="dot"></span>脉脉</button>
+      <button class="tab" data-tab="lagou" style="--accent:#00b38a"><span class="dot"></span>拉勾</button>
+      <button class="tab" data-tab="linkedin" style="--accent:#0a66c2"><span class="dot"></span>领英</button>
+      <button class="tab" data-tab="remotehub" style="--accent:#7c3aed"><span class="dot"></span>🌐 GitHub/远程</button>
       <button class="tab" data-tab="iguopin" style="--accent:#d93025"><span class="dot"></span>国聘</button>
       <button class="tab" data-tab="yingjiesheng" style="--accent:#65a30d"><span class="dot"></span>应届生</button>
-      <button class="tab" data-tab="zhaopin" style="--accent:#2563eb"><span class="dot"></span>智联招聘</button>
       <button class="tab" data-tab="job51" style="--accent:#f97316"><span class="dot"></span>前程无忧</button>
     </div>
     <div class="right">

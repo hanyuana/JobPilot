@@ -9,6 +9,9 @@ pub const IGUOPIN_URL: &str = "https://www.iguopin.com/";
 pub const YINGJIESHENG_URL: &str = "https://www.yingjiesheng.com/";
 pub const ZHAOPIN_URL: &str = "https://www.zhaopin.com/";
 pub const JOB51_URL: &str = "https://www.51job.com/";
+pub const MAIMAI_URL: &str = "https://maimai.cn/web/search_center?type=job";
+pub const LAGOU_URL: &str = "https://www.lagou.com/wn/zhaopin";
+pub const LINKEDIN_URL: &str = "https://www.linkedin.com/jobs/";
 pub const PARTITION: &str = "persist-boss-helper";
 pub const AI_PARTITION: &str = "persist-boss-helper-ai";
 
@@ -21,6 +24,9 @@ const SUPPORTED_JOB_PLATFORM_DOMAINS: &[&str] = &[
     "yingjiesheng.com",
     "zhaopin.com",
     "51job.com",
+    "maimai.cn",
+    "lagou.com",
+    "linkedin.com",
 ];
 
 const TRUSTED_AI_DOMAINS: &[&str] = &[
@@ -43,6 +49,8 @@ const BOSS_DIRECT_DOMAINS: &[&str] = &[
     "zhaopin.cn",
     "51job.com",
     "51jobcdn.com",
+    "maimai.cn",
+    "lagou.com",
 ];
 
 pub const BOSS_PROXY_BYPASS_LIST: &str =

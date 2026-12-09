@@ -20,10 +20,11 @@ use wry::WebViewBuilderExtWindows;
 
 use crate::ai_proxy::{
     diagnose_ai_models, execute_ai_quick_assist, execute_streaming_ai_fetch,
-    generate_tailored_resume_html, optimize_resume_from_jd_stats, AiTailorResumeRequest,
+    generate_tailored_resume_html, optimize_resume_from_jd_stats, AiQuickAssistRequest,
+    AiTailorResumeRequest,
 };
 use crate::amap::AmapService;
-use crate::app_settings::{AppSettings, DeliveryLedger};
+use crate::app_settings::{AppSettings, DeliveryLedger, ProxyMode};
 use crate::backup::{
     default_app_data_dir, default_backup_filename, export_backup_zip, restore_backup_zip,
 };
@@ -50,6 +51,7 @@ use crate::pdf::{
 };
 use crate::power_hotkey::{set_prevent_sleep, spawn_boss_key_listener};
 use crate::proxy::{build_webview_browser_args_for_mode, detect_system_proxy};
+use crate::remote_hub::{search_remote_hub, RemoteHubIpcMessage, REMOTE_HUB_HTML};
 use crate::storage::ExtensionStorage;
 use crate::tabs::{
     content_bounds, format_tab_sync_js, tab_bar_bounds, PlatformTab, TabBarIpcMessage,
@@ -97,6 +99,8 @@ pub enum UserEvent {
     },
     /// Dashboard panel IPC action
     DashboardAction(DashboardIpcMessage),
+    /// RemoteHub (GitHub / V2EX / RemoteOK) panel IPC action
+    RemoteHubAction(RemoteHubIpcMessage),
     /// BOSS WebView finished fetching online resume
     BossResumeSynced {
         ok: bool,
@@ -268,6 +272,7 @@ pub fn run_desktop_app() -> Result<()> {
 
     let main_window_id: WindowId = main_window.id();
     let mut main_web_context = WebContext::new(Some(partition_data_dir(PARTITION)));
+    let mut overseas_web_context = WebContext::new(Some(partition_data_dir("persist-boss-helper-overseas")));
 
     let ipc_proxy = proxy.clone();
     let ipc_provider = Arc::clone(&comctx_provider);
@@ -282,6 +287,7 @@ pub fn run_desktop_app() -> Result<()> {
     // Proxy policy driven by saved AppSettings (default Split: job platforms direct, AI via system proxy)
     let system_proxy = detect_system_proxy();
     let browser_args = build_webview_browser_args_for_mode(app_settings.proxy_mode, system_proxy.as_ref());
+    let overseas_browser_args = build_webview_browser_args_for_mode(ProxyMode::SystemProxy, system_proxy.as_ref());
     logger.log(
         "proxy-policy",
         &format!(
@@ -682,6 +688,21 @@ pub fn run_desktop_app() -> Result<()> {
                             if let Ok(wv) = dash_builder.build_as_child(&main_window) {
                                 platform_webviews.insert(PlatformTab::Dashboard, wv);
                             }
+                        } else if target_tab == PlatformTab::RemoteHub {
+                            let rh_proxy = proxy.clone();
+                            let rh_builder = WebViewBuilder::new_with_web_context(&mut main_web_context)
+                                .with_html(REMOTE_HUB_HTML)
+                                .with_bounds(content_bounds(cur_width, cur_height))
+                                .with_ipc_handler(move |req| {
+                                    if let Ok(msg) = serde_json::from_str::<RemoteHubIpcMessage>(req.body()) {
+                                        let _ = rh_proxy.send_event(UserEvent::RemoteHubAction(msg));
+                                    }
+                                });
+                            #[cfg(target_os = "windows")]
+                            let rh_builder = rh_builder.with_additional_browser_args(&browser_args);
+                            if let Ok(wv) = rh_builder.build_as_child(&main_window) {
+                                platform_webviews.insert(PlatformTab::RemoteHub, wv);
+                            }
                         } else {
                             let p_proxy = proxy.clone();
                             let p_nav_proxy = proxy.clone();
@@ -689,7 +710,18 @@ pub fn run_desktop_app() -> Result<()> {
                             let p_storage = storage.clone();
                             let p_http = diag_http_client.clone();
 
-                            let builder = WebViewBuilder::new_with_web_context(&mut main_web_context)
+                            let target_ctx = if target_tab.uses_system_proxy() {
+                                &mut overseas_web_context
+                            } else {
+                                &mut main_web_context
+                            };
+                            let target_args = if target_tab.uses_system_proxy() {
+                                &overseas_browser_args
+                            } else {
+                                &browser_args
+                            };
+
+                            let builder = WebViewBuilder::new_with_web_context(target_ctx)
                                 .with_url(target_tab.home_url())
                                 .with_bounds(content_bounds(cur_width, cur_height))
                                 .with_devtools(true)
@@ -770,7 +802,7 @@ pub fn run_desktop_app() -> Result<()> {
                                 NewWindowResponse::Deny
                             });
                         #[cfg(target_os = "windows")]
-                        let builder = builder.with_additional_browser_args(&browser_args);
+                        let builder = builder.with_additional_browser_args(target_args);
 
                         if let Ok(wv) = builder.build_as_child(&main_window) {
                             platform_webviews.insert(target_tab, wv);
@@ -1376,6 +1408,124 @@ pub fn run_desktop_app() -> Result<()> {
                     DashboardIpcMessage::SaveBaseResume { text } => {
                         let _ = storage.storage_set("local:base-resume", serde_json::Value::String(text));
                         let _ = storage.flush();
+                    }
+                },
+                UserEvent::RemoteHubAction(msg) => match msg {
+                    RemoteHubIpcMessage::Search { query, source } => {
+                        let client = diag_http_client.clone();
+                        let proxy_clone = proxy.clone();
+                        thread::spawn(move || {
+                            let items = search_remote_hub(&client, &query, &source);
+                            let json = serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string());
+                            let js = format!(
+                                "window.__BH_RENDER_REMOTE_JOBS__ && window.__BH_RENDER_REMOTE_JOBS__({json});"
+                            );
+                            let _ = proxy_clone.send_event(UserEvent::EvaluatePlatformJs(
+                                PlatformTab::RemoteHub,
+                                js,
+                            ));
+                        });
+                    }
+                    RemoteHubIpcMessage::AiAnalyze {
+                        job_id,
+                        title,
+                        company,
+                        summary,
+                        mode,
+                    } => {
+                        let st = storage.clone();
+                        let client = diag_http_client.clone();
+                        let proxy_clone = proxy.clone();
+                        thread::spawn(move || {
+                            let req = AiQuickAssistRequest {
+                                request_id: job_id.clone(),
+                                mode,
+                                platform: "GitHub/远程直招".to_string(),
+                                page_title: format!("{title} - {company}"),
+                                jd_text: summary,
+                            };
+                            let (ok, text) = match execute_ai_quick_assist(&st, &client, &req) {
+                                Ok(reply) => (true, reply),
+                                Err(err) => (false, err),
+                            };
+                            let id_json = serde_json::to_string(&job_id).unwrap_or_else(|_| "\"\"".to_string());
+                            let text_json = serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".to_string());
+                            let js = format!(
+                                "window.__BH_REMOTE_AI_RESULT__ && window.__BH_REMOTE_AI_RESULT__({id_json}, {ok}, {text_json});"
+                            );
+                            let _ = proxy_clone.send_event(UserEvent::EvaluatePlatformJs(
+                                PlatformTab::RemoteHub,
+                                js,
+                            ));
+                        });
+                    }
+                    RemoteHubIpcMessage::TailorPdf {
+                        job_id,
+                        title,
+                        company,
+                        summary,
+                    } => {
+                        let st = storage.clone();
+                        let client = diag_http_client.clone();
+                        let proxy_clone = proxy.clone();
+                        thread::spawn(move || {
+                            let base_resume = st
+                                .storage_get("local:base-resume", None)
+                                .ok()
+                                .and_then(|v| v.as_str().map(String::from))
+                                .unwrap_or_default();
+                            let req = AiTailorResumeRequest {
+                                request_id: job_id.clone(),
+                                company,
+                                job_title: title,
+                                jd_text: summary,
+                                base_resume,
+                            };
+                            let (ok, msg) = match generate_tailored_resume_html(&st, &client, &req) {
+                                Ok((html, default_file_name)) => {
+                                    let res = handle_save_pdf_with_picker(
+                                        PdfSaveRequest {
+                                            html,
+                                            file_name: Some(default_file_name),
+                                        },
+                                        show_save_pdf_dialog,
+                                        render_html_to_pdf_file,
+                                    );
+                                    if res.success {
+                                        (true, format!("✅ 定制 PDF 已保存：{}", res.file_path.unwrap_or_default()))
+                                    } else if res.canceled == Some(true) {
+                                        (true, "已取消保存 PDF".to_string())
+                                    } else {
+                                        (false, res.error.unwrap_or_else(|| "生成失败".to_string()))
+                                    }
+                                }
+                                Err(err) => (false, err),
+                            };
+                            let id_json = serde_json::to_string(&job_id).unwrap_or_else(|_| "\"\"".to_string());
+                            let msg_json = serde_json::to_string(&msg).unwrap_or_else(|_| "\"\"".to_string());
+                            let js = format!(
+                                "window.__BH_REMOTE_AI_RESULT__ && window.__BH_REMOTE_AI_RESULT__({id_json}, {ok}, {msg_json});"
+                            );
+                            let _ = proxy_clone.send_event(UserEvent::EvaluatePlatformJs(
+                                PlatformTab::RemoteHub,
+                                js,
+                            ));
+                        });
+                    }
+                    RemoteHubIpcMessage::OpenAndRecord {
+                        url,
+                        source,
+                        company,
+                        title,
+                        summary,
+                    } => {
+                        let _ = open::that(&url);
+                        let _ = proxy.send_event(UserEvent::RecordDelivery {
+                            platform: source,
+                            company,
+                            job_title: title,
+                            job_desc: summary,
+                        });
                     }
                 },
                 UserEvent::BossResumeSynced { ok, text, error } => {
