@@ -35,6 +35,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     dedupCrossPlatform: false,
     autoNextPage: true,
     includeKw: '',
+    targetCity: '',
     excludeKw: '',
     excludeCompany: '',
     minSalaryK: 0,
@@ -354,6 +355,10 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         securityId: String(j.securityId || ''),
         encryptJobId: String(j.encryptJobId || j.encryptId || ''),
         encryptBossId: String(j.encryptBossId || j.encryptUserId || ''),
+        cityName: String(j.cityName || j.locationName || ''),
+        areaDistrict: String(j.areaDistrict || j.district || ''),
+        businessDistrict: String(j.businessDistrict || ''),
+        address: String(j.address || ''),
         lid: String(j.lid || '')
       };
       var k1 = (String(j.jobName).trim() + '|' + meta.brandName.trim()).toLowerCase();
@@ -362,6 +367,10 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         meta.securityId = meta.securityId || prev1.securityId;
         meta.encryptJobId = meta.encryptJobId || prev1.encryptJobId;
         meta.encryptBossId = meta.encryptBossId || prev1.encryptBossId;
+        meta.cityName = meta.cityName || prev1.cityName;
+        meta.areaDistrict = meta.areaDistrict || prev1.areaDistrict;
+        meta.businessDistrict = meta.businessDistrict || prev1.businessDistrict;
+        meta.address = meta.address || prev1.address;
         meta.lid = meta.lid || prev1.lid;
         meta.salaryDesc = meta.salaryDesc || prev1.salaryDesc;
         meta.brandName = meta.brandName || prev1.brandName;
@@ -391,6 +400,9 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       securityId: String(merged.securityId || ''),
       encryptJobId: String(merged.encryptJobId || ''),
       encryptBossId: String(merged.encryptBossId || ''),
+      cityName: String(merged.cityName || merged.locationName || ''),
+      areaDistrict: String(merged.areaDistrict || ''),
+      address: String(merged.address || ''),
       lid: String(merged.lid || '')
     };
   }
@@ -789,6 +801,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     var compEl = document.querySelector('.job-detail-box .boss-info-attr,.job-detail-header .company-name,.job-detail-box .company-name,.company-info .name');
     var salEl = document.querySelector('.job-detail-header .job-salary,.job-detail-box .job-salary,.job-detail-header .salary,.job-detail-box .salary');
     var descEl = document.querySelector('.job-detail-box .desc,.job-detail-body .desc,.job-sec-text,.job-detail-section .desc');
+    var cityEl = document.querySelector('.job-detail-header .text-city,.job-detail-box .text-city,.job-detail-header .tag-list,.job-detail-header .job-info-list');
     var addrEl = document.querySelector('.job-address-desc,.location-address,.job-detail-box .address');
     var activeEl = document.querySelector('.boss-active-time,.boss-info-attr .active-time,.job-detail-box .active-time');
     return {
@@ -796,6 +809,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       company: ((compEl && compEl.textContent) || '').split(/[·•\s]+/)[0].trim(),
       salary: decodeBossSalary((salEl && salEl.textContent) || '').trim(),
       desc: ((descEl && descEl.textContent) || '').trim(),
+      city: ((cityEl && cityEl.textContent) || '').trim(),
       address: ((addrEl && addrEl.textContent) || '').trim(),
       activeTime: ((activeEl && activeEl.textContent) || '').trim()
     };
@@ -872,7 +886,8 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       '<div class="bh-bar">' +
         '<span class="bh-brand"><span class="bh-dot"></span>JobPilot</span>' +
         '<button type="button" id="bh-run-btn" class="bh-btn primary">▶ 开始自动投递</button>' +
-        '<input type="text" id="bh-quick-inc" class="bh-inp" style="width:170px;padding:5px 8px;" placeholder="目标词: 如 前端开发" title="智能模糊匹配岗位关键词">' +
+        '<input type="text" id="bh-quick-inc" class="bh-inp" style="width:140px;padding:5px 8px;" placeholder="目标词: 如 前端开发" title="智能模糊匹配岗位关键词">' +
+        '<input type="text" id="bh-quick-city" class="bh-inp" style="width:88px;padding:5px 8px;" placeholder="城市: 北京" title="强制限制工作城市/地区（多个用逗号分隔，如 北京,上海；留空不限）">' +
         '<label class="bh-chk" title="启用全局 AI 打分筛选（在顶部「🤖 AI / 高德」中心配置模型）"><input type="checkbox" id="bh-quick-ai"> AI筛选</label>' +
         '<label class="bh-chk" title="投递后由 AI 结合 JD 与主简历生成专属破冰招呼语，保存到台账并可在沟通页一键发送"><input type="checkbox" id="bh-quick-greet"> AI招呼语</label>' +
         '<label class="bh-chk" title="启用高德地图通勤筛选（在顶部「🤖 AI / 高德」中心配置居住地与Key）"><input type="checkbox" id="bh-quick-amap"> 高德通勤</label>' +
@@ -906,6 +921,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           '</div>' +
           '<div class="bh-grid">' +
             '<div class="bh-field"><label>目标岗位词（智能模糊匹配）</label><input class="bh-inp" id="c-inc" placeholder="如 前端开发"></div>' +
+            '<div class="bh-field"><label>限制工作城市/地区（留空不限）</label><input class="bh-inp" id="c-city" placeholder="如 北京 或 北京,朝阳"></div>' +
             '<div class="bh-field"><label>标题排除词（逗号分隔）</label><input class="bh-inp" id="c-exc" placeholder="如 实习,驻场,销售"></div>' +
             '<div class="bh-field"><label>公司排除词（逗号分隔）</label><input class="bh-inp" id="c-comp" placeholder="如 某外包公司"></div>' +
             '<div class="bh-field"><label>月薪区间 (K，最低 ~ 最高，0为不限)</label><div style="display:flex;gap:6px;align-items:center;"><input class="bh-inp" type="number" id="c-sal" min="0" max="200" style="width:50%;" placeholder="最低"><span style="color:#86868b;">~</span><input class="bh-inp" type="number" id="c-sal-max" min="0" max="300" style="width:50%;" placeholder="最高"></div></div>' +
@@ -991,6 +1007,8 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     $('#bh-quick-greet').checked = !!cfg.aiCustomGreet;
     $('#c-inc').value = cfg.includeKw;
     $('#bh-quick-inc').value = cfg.includeKw;
+    $('#c-city').value = cfg.targetCity || '';
+    $('#bh-quick-city').value = cfg.targetCity || '';
     $('#bh-quick-ai').checked = cfg.aiFilterEnable;
     $('#bh-quick-amap').checked = cfg.amapEnable;
     $('#bh-quick-inc').addEventListener('input', function() {
@@ -999,6 +1017,13 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     });
     $('#c-inc').addEventListener('input', function() {
       $('#bh-quick-inc').value = $('#c-inc').value;
+    });
+    $('#bh-quick-city').addEventListener('input', function() {
+      $('#c-city').value = $('#bh-quick-city').value;
+      syncCfgFromUi();
+    });
+    $('#c-city').addEventListener('input', function() {
+      $('#bh-quick-city').value = $('#c-city').value;
     });
     $('#bh-quick-ai').addEventListener('change', syncCfgFromUi);
     $('#bh-quick-greet').addEventListener('change', function() {
@@ -1027,6 +1052,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       cfg.autoNextPage = $('#c-autonext').checked;
       cfg.aiCustomGreet = $('#c-aigreet').checked;
       cfg.includeKw = $('#c-inc').value.trim();
+      cfg.targetCity = $('#c-city').value.trim();
       cfg.excludeKw = $('#c-exc').value.trim();
       cfg.excludeCompany = $('#c-comp').value.trim();
       cfg.minSalaryK = parseInt($('#c-sal').value, 10) || 0;
@@ -1181,13 +1207,23 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       return Array.from(set);
     }
 
-    function checkPreFilter(title, company, salary, fullText) {
+    function checkPreFilter(title, company, salary, fullText, locationText) {
       var cleanTitle = String(title || '').trim();
       var lowerTitle = cleanTitle.toLowerCase();
       var lowerAll = (cleanTitle + ' ' + company + ' ' + fullText).toLowerCase();
 
       if (!cleanTitle || cleanTitle.length < 2) {
         return '标题无效';
+      }
+      var targetCities = String(cfg.targetCity || '').split(/[,，\s、\/]+/).map(function(s) {
+        return s.trim().replace(/市$/, '').toLowerCase();
+      }).filter(Boolean);
+      if (targetCities.length > 0) {
+        var locHay = String(locationText || '').trim().toLowerCase();
+        var fallbackHay = (locHay || String(fullText || '').slice(0, 220).toLowerCase());
+        if (!targetCities.some(function(c) { return fallbackHay.indexOf(c) !== -1; })) {
+          return '非' + targetCities.join('/');
+        }
       }
       if (cfg.filterOutsource && OUTSOURCE_RE.test(cleanTitle + ' ' + company + ' ' + String(fullText || '').slice(0, 260))) {
         return '外包/Free岗';
@@ -1376,11 +1412,14 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         var titleText = ((nextCard.querySelector('.job-name,.job-title') || {}).textContent || '').trim();
         var compText = ((nextCard.querySelector('.boss-name,.company-name,.brand-name,.job-card-footer .boss-name') || {}).textContent || '').trim();
         var salText = decodeBossSalary((nextCard.querySelector('.job-salary,.salary') || {}).textContent || '').trim();
+        var areaText = ((nextCard.querySelector('.job-area,.job-area-wrapper,.company-location,.job-card-footer .company-location') || {}).textContent || '').trim();
         var fullText = (nextCard.textContent || '').trim();
         var meta = lookupJobMeta(titleText, compText);
         if (meta) {
           if (meta.salaryDesc) salText = decodeBossSalary(meta.salaryDesc);
           if (meta.brandName && !compText) compText = meta.brandName;
+          var metaLoc = [meta.cityName, meta.areaDistrict, meta.businessDistrict, meta.address].filter(Boolean).join(' ');
+          if (metaLoc) areaText = (areaText + ' ' + metaLoc).trim();
           if (cfg.filterHeadhunter && meta.goldHunter === 1) {
             skipCount++;
             markCard(nextCard, false, '跳过:猎头岗');
@@ -1395,7 +1434,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           continue;
         }
 
-        var preSkip = checkPreFilter(titleText, compText, salText, fullText);
+        var preSkip = checkPreFilter(titleText, compText, salText, fullText, areaText);
         if (preSkip) {
           skipCount++;
           markCard(nextCard, false, '跳过:' + preSkip);
@@ -1427,10 +1466,19 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           break;
         }
 
-        // Layer 3: 右侧详情页真实标题 + 真实薪资二次校验
+        // Layer 3: 右侧详情页真实标题 + 真实薪资 + 真实工作城市二次校验
         var realTitle = detail.title || titleText;
         var realSalary = detail.salary || salText;
-        var detailSkip = checkPreFilter(realTitle, detail.company || compText, realSalary, fullText + ' ' + detail.desc.slice(0, 300));
+        var freshLocMeta = lookupJobMeta(realTitle, detail.company || compText) || meta;
+        var detailLocText = [
+          areaText,
+          detail.city,
+          detail.address,
+          freshLocMeta && freshLocMeta.cityName,
+          freshLocMeta && freshLocMeta.areaDistrict,
+          freshLocMeta && freshLocMeta.address
+        ].filter(Boolean).join(' ');
+        var detailSkip = checkPreFilter(realTitle, detail.company || compText, realSalary, fullText + ' ' + detail.desc.slice(0, 300), detailLocText);
         if (detailSkip) {
           skipCount++;
           markCard(nextCard, false, '拦截:' + detailSkip);

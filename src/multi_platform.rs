@@ -275,6 +275,7 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
         '<div class="bh-mp-row"><label style="display:flex;align-items:center;gap:4px;cursor:pointer;font-size:12px;"><input id="bh-mp-outsource" type="checkbox"> 屏蔽外包/Free</label><label style="display:flex;align-items:center;gap:4px;cursor:pointer;font-size:12px;"><input id="bh-mp-autonext" type="checkbox" checked> 自动翻页</label><span id="bh-mp-stat" class="bh-mp-stat" style="margin-left:auto;"></span></div>' +
         '<div class="bh-mp-row"><label style="display:flex;align-items:center;gap:4px;cursor:pointer;font-size:12px;"><input id="bh-mp-ai-en" type="checkbox"> 🤖 AI筛选打分</label><span style="font-size:12px;color:#64748b;">最低分</span><input id="bh-mp-ai-min" class="bh-mp-input" type="number" min="1" max="100" value="65" style="flex:0 0 54px;min-width:54px;padding:3px 6px;"></div>' +
         '<div class="bh-mp-row"><input id="bh-mp-kw" class="bh-mp-input" type="text" placeholder="目标岗位词(模糊匹配,如 前端开发)"></div>' +
+        '<div class="bh-mp-row"><input id="bh-mp-city" class="bh-mp-input" type="text" placeholder="限制城市/地区(如 北京 或 北京,上海)"></div>' +
         '<div class="bh-mp-row"><span style="font-size:12px;color:#64748b;">月薪(K)</span><input id="bh-mp-sal-min" class="bh-mp-input" type="number" min="0" max="200" placeholder="最低" style="flex:0 0 64px;min-width:64px;padding:3px 6px;"><span style="color:#94a3b8;">~</span><input id="bh-mp-sal-max" class="bh-mp-input" type="number" min="0" max="300" placeholder="最高" style="flex:0 0 64px;min-width:64px;padding:3px 6px;"></div>' +
         '<div class="bh-mp-row">' +
           '<button id="bh-mp-batch" type="button" class="bh-mp-btn primary">' + (platform.safeSemiAuto ? '🛡️ 半自动定位下一岗' : '▶ 开始 AI 自动投递') + '</button>' +
@@ -298,6 +299,7 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
     var chkAi = panel.querySelector('#bh-mp-ai-en');
     var aiMinInput = panel.querySelector('#bh-mp-ai-min');
     var kwInput = panel.querySelector('#bh-mp-kw');
+    var cityInput = panel.querySelector('#bh-mp-city');
     var salMinInput = panel.querySelector('#bh-mp-sal-min');
     var salMaxInput = panel.querySelector('#bh-mp-sal-max');
     var statEl = panel.querySelector('#bh-mp-stat');
@@ -314,8 +316,10 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
     aiMinInput.value = localStorage.getItem('__BH_MP_AI_MIN__') || '65';
     autoNextPage = chkNext.checked;
     kwInput.value = localStorage.getItem('__BH_INCLUDE_KW__') || '';
+    cityInput.value = localStorage.getItem('__BH_TARGET_CITY__') || '';
     salMinInput.value = localStorage.getItem('__BH_MP_SAL_MIN__') || '';
     salMaxInput.value = localStorage.getItem('__BH_MP_SAL_MAX__') || '';
+    cityInput.oninput = function() { localStorage.setItem('__BH_TARGET_CITY__', cityInput.value.trim()); applyDomFilter(); };
     salMinInput.oninput = function() { localStorage.setItem('__BH_MP_SAL_MIN__', salMinInput.value.trim()); applyDomFilter(); };
     salMaxInput.oninput = function() { localStorage.setItem('__BH_MP_SAL_MAX__', salMaxInput.value.trim()); applyDomFilter(); };
     chkNext.onchange = function() {
@@ -357,6 +361,7 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
       var hidden = 0;
       var minSal = parseInt(salMinInput.value, 10) || 0;
       var maxSal = parseInt(salMaxInput.value, 10) || 0;
+      var targetCities = String(cityInput.value || '').split(/[,，\s、\/]+/).map(function(s) { return s.trim().replace(/[市区]$/, '').toLowerCase(); }).filter(Boolean);
       for (var i = 0; i < cards.length; i++) {
         var card = cards[i];
         var fullText = card.textContent || '';
@@ -368,6 +373,9 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
         if (chkOut.checked && OUTSOURCE_RE.test(fullText)) hide = true;
         if (!hide && CAMPUS_RE.test(cleanTitle)) hide = true;
         if (!hide && NON_TECH_TITLE_RE.test(cleanTitle) && !SOFT_WHITELIST_RE.test(cleanTitle)) hide = true;
+        if (!hide && targetCities.length > 0 && !targetCities.some(function(c) { return lowerFull.indexOf(c) !== -1; })) {
+          hide = true;
+        }
         if (!hide && (minSal > 0 || maxSal > 0)) {
           var sr = parseSalaryRangeK(fullText.slice(0, 260));
           if (minSal > 0 && sr.minK > 0 && sr.minK < minSal) hide = true;
