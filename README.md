@@ -12,6 +12,8 @@
 ![WebView2](https://img.shields.io/badge/Runtime-WebView2-06B6D4)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
+**[📥 前往 Releases 直接下载 Windows 安装包 / 绿色单文件 (v1.0.0)](https://github.com/hanyuana/JobPilot/releases/latest)**
+
 </div>
 
 ---
