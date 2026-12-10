@@ -220,6 +220,8 @@ pub struct DeliveryRecord {
     pub salary: String,
     #[serde(default)]
     pub job_desc: String,
+    #[serde(default)]
+    pub greeting: String,
     pub date: String,
     pub timestamp_ms: u64,
 }
@@ -319,6 +321,7 @@ impl DeliveryLedger {
             job_title: title_clean.to_string(),
             salary: salary.trim().to_string(),
             job_desc: desc_clean,
+            greeting: String::new(),
             date: today,
             timestamp_ms: ts,
         });
@@ -327,6 +330,31 @@ impl DeliveryLedger {
             guard.drain(0..drain_count);
         }
         self.persist_records(&guard);
+    }
+
+    pub fn update_latest_greeting(
+        &self,
+        platform: &str,
+        company: &str,
+        job_title: &str,
+        greeting: &str,
+    ) {
+        let g = greeting.trim();
+        if g.is_empty() {
+            return;
+        }
+        let p_norm = platform.trim();
+        let c_norm = Self::normalize_company(company);
+        let t_norm = job_title.trim().to_lowercase();
+        let mut guard = self.records.write();
+        if let Some(rec) = guard.iter_mut().rev().take(20).find(|r| {
+            r.platform == p_norm
+                && ((!c_norm.is_empty() && Self::normalize_company(&r.company) == c_norm)
+                    || (!t_norm.is_empty() && r.job_title.trim().to_lowercase() == t_norm))
+        }) {
+            rec.greeting = g.chars().take(600).collect();
+            self.persist_records(&guard);
+        }
     }
 
     pub fn compute_top_requirements(records: &[DeliveryRecord]) -> Vec<RequirementStat> {
@@ -420,7 +448,7 @@ impl DeliveryLedger {
 
     pub fn export_csv(&self, dest: &Path) -> std::io::Result<usize> {
         let guard = self.records.read();
-        let mut out = String::from("\u{FEFF}日期,时间,平台,公司名称,投递岗位,薪资范围,招聘要求\r\n");
+        let mut out = String::from("\u{FEFF}日期,时间,平台,公司名称,投递岗位,薪资范围,AI招呼语,招聘要求\r\n");
         let csv_escape = |s: &str| -> String {
             if s.contains([',', '"', '\n', '\r']) {
                 format!("\"{}\"", s.replace('"', "\"\""))
@@ -433,13 +461,14 @@ impl DeliveryLedger {
                 .map(|dt| dt.with_timezone(&Local).format("%H:%M:%S").to_string())
                 .unwrap_or_default();
             out.push_str(&format!(
-                "{},{},{},{},{},{},{}\r\n",
+                "{},{},{},{},{},{},{},{}\r\n",
                 csv_escape(&r.date),
                 csv_escape(&time_str),
                 csv_escape(&r.platform),
                 csv_escape(&r.company),
                 csv_escape(&r.job_title),
                 csv_escape(&r.salary),
+                csv_escape(&r.greeting),
                 csv_escape(&r.job_desc),
             ));
         }

@@ -564,13 +564,35 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
       var dt = r.timestampMs ? new Date(r.timestampMs).toLocaleTimeString('zh-CN', { hour12: false }) : '';
       var compCell = esc(r.company || '-') + (r._cnt && r._cnt > 1 ? ' <span class="badge">投递 ' + r._cnt + ' 次</span>' : '');
       var hasJd = r.jobDesc && r.jobDesc.trim().length > 0;
+      var hasGreet = r.greeting && r.greeting.trim().length > 0;
       var jobCell = esc(r.jobTitle || '-') +
+        (hasGreet ? '<a class="jd-link" style="color:#0284c7;" data-greet="' + idx + '">💬 AI招呼语</a>' : '') +
         (hasJd ? '<a class="jd-link" data-jd="' + idx + '">查看要求</a>' : '') +
         '<a class="jd-link" style="color:#7c3aed;" data-prep="' + idx + '">🎯 面试押题</a>' +
+        (hasGreet ? '<div class="jd-box" id="greet-box-' + idx + '" style="background:#f0f9ff;border:1px solid #bae6fd;">' + esc(r.greeting) + '<div style="margin-top:6px;"><button class="btn btn-ghost" style="padding:3px 8px;font-size:11.5px;" data-copy-greet="' + idx + '">📋 复制此招呼语</button></div></div>' : '') +
         (hasJd ? '<div class="jd-box" id="jd-box-' + idx + '">' + esc(r.jobDesc) + '</div>' : '') +
         '<div class="jd-box" id="prep-box-' + idx + '" style="background:#f5f3ff;border:1px solid #ddd6fe;"></div>';
       return '<tr><td>' + esc(r.date + ' ' + dt) + '</td><td><span class="badge">' + esc(r.platform) + '</span></td><td>' + compCell + '</td><td style="color:#008f8f;font-weight:500;">' + esc(r.salary || '-') + '</td><td>' + jobCell + '</td></tr>';
     }).join('');
+    tbody.querySelectorAll('.jd-link[data-greet]').forEach(function(a) {
+      a.onclick = function() {
+        var box = document.getElementById('greet-box-' + a.getAttribute('data-greet'));
+        if (box) {
+          box.classList.toggle('open');
+          a.textContent = box.classList.contains('open') ? '收起招呼语' : '💬 AI招呼语';
+        }
+      };
+    });
+    tbody.querySelectorAll('button[data-copy-greet]').forEach(function(btn) {
+      btn.onclick = function() {
+        var idx = parseInt(btn.getAttribute('data-copy-greet'), 10);
+        var r = (window.__BH_FILTERED_RECS__ || [])[idx];
+        if (!r || !r.greeting) return;
+        try { navigator.clipboard.writeText(r.greeting); } catch (_) {}
+        btn.textContent = '已复制 ✓';
+        setTimeout(function() { btn.textContent = '📋 复制此招呼语'; }, 1600);
+      };
+    });
     tbody.querySelectorAll('.jd-link[data-jd]').forEach(function(a) {
       a.onclick = function() {
         var box = document.getElementById('jd-box-' + a.getAttribute('data-jd'));

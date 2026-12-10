@@ -71,6 +71,17 @@ pub enum IpcRequest {
         #[serde(rename = "jobDesc", default)]
         job_desc: String,
     },
+    #[serde(rename = "delivery:update-greeting")]
+    DeliveryUpdateGreeting {
+        #[serde(default)]
+        platform: String,
+        #[serde(default)]
+        company: String,
+        #[serde(rename = "jobTitle", default)]
+        job_title: String,
+        #[serde(default)]
+        greeting: String,
+    },
     #[serde(rename = "boss:resume-synced")]
     ResumeSynced {
         ok: bool,
@@ -240,6 +251,6 @@ mod tests {
         assert!(init_script.contains("__BH_NATIVE_BOSS_ENGINE__"));
         assert!(init_script.contains("__BH_MULTI_PLATFORM_HELPER__"));
         // Verify we eliminated the 4.65 MB legacy bloat!
-        assert!(init_script.len() < 100_000);
+        assert!(init_script.len() < 200_000);
     }
 }

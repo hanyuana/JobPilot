@@ -98,6 +98,12 @@ pub enum UserEvent {
         salary: String,
         job_desc: String,
     },
+    UpdateDeliveryGreeting {
+        platform: String,
+        company: String,
+        job_title: String,
+        greeting: String,
+    },
     /// Triggers a scheduled low-frequency auto-delivery round on BOSS
     TriggerScheduledDelivery { max_per_run: u32 },
     /// Shows a non-intrusive update badge on the top Tab Bar
@@ -583,6 +589,19 @@ pub fn run_desktop_app() -> Result<()> {
                         job_title,
                         salary,
                         job_desc,
+                    });
+                }
+                IpcRequest::DeliveryUpdateGreeting {
+                    platform,
+                    company,
+                    job_title,
+                    greeting,
+                } => {
+                    let _ = ipc_proxy.send_event(UserEvent::UpdateDeliveryGreeting {
+                        platform,
+                        company,
+                        job_title,
+                        greeting,
                     });
                 }
                 IpcRequest::ResumeSynced { ok, text, error } => {
@@ -1314,6 +1333,19 @@ pub fn run_desktop_app() -> Result<()> {
                 } => {
                     ledger.record_delivery(&platform, &company, &job_title, &salary, &job_desc);
                     let _ = proxy.send_event(UserEvent::BroadcastRuntimeConfig);
+                    if platform_webviews.contains_key(&PlatformTab::Dashboard) {
+                        let _ = proxy.send_event(UserEvent::DashboardAction(
+                            DashboardIpcMessage::Refresh,
+                        ));
+                    }
+                }
+                UserEvent::UpdateDeliveryGreeting {
+                    platform,
+                    company,
+                    job_title,
+                    greeting,
+                } => {
+                    ledger.update_latest_greeting(&platform, &company, &job_title, &greeting);
                     if platform_webviews.contains_key(&PlatformTab::Dashboard) {
                         let _ = proxy.send_event(UserEvent::DashboardAction(
                             DashboardIpcMessage::Refresh,
