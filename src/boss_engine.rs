@@ -353,6 +353,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         activeTimeDesc: String(j.activeTimeDesc || ''),
         securityId: String(j.securityId || ''),
         encryptJobId: String(j.encryptJobId || j.encryptId || ''),
+        encryptBossId: String(j.encryptBossId || j.encryptUserId || ''),
         lid: String(j.lid || '')
       };
       var k1 = (String(j.jobName).trim() + '|' + meta.brandName.trim()).toLowerCase();
@@ -360,6 +361,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       if (prev1) {
         meta.securityId = meta.securityId || prev1.securityId;
         meta.encryptJobId = meta.encryptJobId || prev1.encryptJobId;
+        meta.encryptBossId = meta.encryptBossId || prev1.encryptBossId;
         meta.lid = meta.lid || prev1.lid;
         meta.salaryDesc = meta.salaryDesc || prev1.salaryDesc;
         meta.brandName = meta.brandName || prev1.brandName;
@@ -371,11 +373,14 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
   }
   function cacheDetailResponse(zp) {
     if (!zp || !zp.jobInfo) return;
+    var encBoss = (zp.bossInfo && (zp.bossInfo.encryptBossId || zp.bossInfo.encryptUserId)) ||
+      zp.jobInfo.encryptBossId || zp.jobInfo.encryptUserId || '';
     var merged = Object.assign({}, zp.jobInfo, {
       securityId: zp.securityId || zp.jobInfo.securityId || '',
       lid: zp.lid || zp.jobInfo.lid || '',
       brandName: (zp.brandComInfo && zp.brandComInfo.brandName) || zp.jobInfo.brandName || '',
-      encryptJobId: zp.jobInfo.encryptId || zp.jobInfo.encryptJobId || ''
+      encryptJobId: zp.jobInfo.encryptId || zp.jobInfo.encryptJobId || '',
+      encryptBossId: encBoss
     });
     cacheJobList([merged]);
     lastDetailMeta = {
@@ -385,6 +390,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       goldHunter: Number(merged.goldHunter || 0),
       securityId: String(merged.securityId || ''),
       encryptJobId: String(merged.encryptJobId || ''),
+      encryptBossId: String(merged.encryptBossId || ''),
       lid: String(merged.lid || '')
     };
   }
@@ -471,29 +477,255 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     return m ? decodeURIComponent(m[1]) : '';
   }
 
-  async function tryApiGreet(meta) {
+  function getBossZpToken() {
+    try {
+      if (window.Cookie && typeof window.Cookie.get === 'function') {
+        var v = window.Cookie.get('bst');
+        if (v) return v;
+      }
+    } catch (_) {}
+    return getCookieVal('bst');
+  }
+
+  async function tryApiGreet(meta, extraParams) {
     if (!meta || !meta.securityId || !meta.encryptJobId) return { attempted: false, ok: false, message: '' };
+    var zpToken = getBossZpToken();
+    if (!zpToken) return { attempted: false, ok: false, message: '未获取到 bst token' };
     try {
       var u = new URL('/wapi/zpgeek/friend/add.json', location.origin);
       u.searchParams.set('securityId', meta.securityId);
       u.searchParams.set('jobId', meta.encryptJobId);
       if (meta.lid) u.searchParams.set('lid', meta.lid);
-      var headers = { 'X-Requested-With': 'XMLHttpRequest' };
-      var zpToken = getCookieVal('bst');
-      if (zpToken) headers['zp_token'] = zpToken;
+      if (extraParams) {
+        Object.keys(extraParams).forEach(function(k) { u.searchParams.set(k, String(extraParams[k])); });
+      }
       var fetcher = rawOrigFetch || window.fetch;
-      var resp = await fetcher(u.toString(), { method: 'GET', credentials: 'include', headers: headers });
+      var resp = await fetcher(u.toString(), {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Zp_token': zpToken, 'X-Requested-With': 'XMLHttpRequest' }
+      });
       if (!resp.ok) return { attempted: true, ok: false, message: 'HTTP ' + resp.status };
       var json = await resp.json();
       if (json && Number(json.code) === 0) {
         return { attempted: true, ok: true, message: '' };
       }
-      var msg = String((json && (json.message || (json.zpData && json.zpData.bizMsg))) || ('code=' + (json && json.code)));
+      var remind = json && json.zpData && json.zpData.bizData && json.zpData.bizData.chatRemindDialog;
+      var msg = String((remind && remind.content) || (json && (json.message || (json.zpData && json.zpData.bizMsg))) || ('code=' + (json && json.code)));
+      if (Number(json && json.code) === 1 && remind && remind.ba && /120位BOSS/.test(msg) && !(extraParams && extraParams.cid)) {
+        try {
+          var cu = new URL('/wapi/zpCommon/actionLog/geek/chatremind.json', location.origin);
+          cu.searchParams.set('ba', remind.ba);
+          cu.searchParams.set('action', 'addf-limit-popup-c');
+          await fetcher(cu.toString(), { method: 'POST', credentials: 'include', headers: { 'Zp_token': zpToken } });
+          return await tryApiGreet(meta, { cid: 1 });
+        } catch (_) {}
+      }
       return { attempted: true, ok: false, message: msg };
     } catch (e) {
       return { attempted: false, ok: false, message: String(e && e.message || e) };
     }
   }
+
+  // Zero-dependency native BOSS MQTT-over-WebSocket + TechwolfChatProtocol text message sender
+  var bossMqttClient = (function() {
+    var ws = null;
+    var connected = false;
+    var connectingPromise = null;
+    var nextPktId = 1;
+    var pendingAcks = new Map();
+    var textEnc = new TextEncoder();
+
+    function encodeVarintBig(n) {
+      var v = BigInt(n);
+      if (v < 0n) v = BigInt.asUintN(64, v);
+      var out = [];
+      do {
+        var b = Number(v & 0x7fn);
+        v >>= 7n;
+        if (v > 0n) b |= 0x80;
+        out.push(b);
+      } while (v > 0n);
+      return out;
+    }
+    function pbTag(fieldNum, wireType) { return encodeVarintBig((fieldNum << 3) | wireType); }
+    function pbVarint(fieldNum, val) { return pbTag(fieldNum, 0).concat(encodeVarintBig(val)); }
+    function pbBytes(fieldNum, bytes) {
+      return pbTag(fieldNum, 2).concat(encodeVarintBig(bytes.length), Array.from(bytes));
+    }
+    function pbString(fieldNum, str) { return pbBytes(fieldNum, textEnc.encode(String(str || ''))); }
+
+    function buildChatProtocolTextBytes(myUid, bossUid, encryptBossId, text) {
+      var now = Date.now();
+      var fromUser = pbVarint(1, myUid).concat(pbVarint(7, 0));
+      var toUser = pbVarint(1, bossUid).concat(encryptBossId ? pbString(2, encryptBossId) : [], pbVarint(7, 0));
+      var body = pbVarint(1, 1).concat(pbVarint(2, 1), pbString(3, text));
+      var msg = pbBytes(1, fromUser)
+        .concat(pbBytes(2, toUser))
+        .concat(pbVarint(3, 1))
+        .concat(pbVarint(4, now))
+        .concat(pbVarint(5, now))
+        .concat(pbBytes(6, body))
+        .concat(pbVarint(11, now));
+      var proto = pbVarint(1, 1).concat(pbBytes(3, msg));
+      return new Uint8Array(proto);
+    }
+
+    function mqttStr(s) {
+      var b = textEnc.encode(String(s || ''));
+      return [(b.length >> 8) & 0xff, b.length & 0xff].concat(Array.from(b));
+    }
+    function mqttRemLen(len) {
+      var out = [];
+      do {
+        var d = len % 128;
+        len = Math.floor(len / 128);
+        if (len > 0) d |= 0x80;
+        out.push(d);
+      } while (len > 0);
+      return out;
+    }
+    function buildMqttConnect(clientId, username, password) {
+      var vh = [0x00, 0x04, 0x4d, 0x51, 0x54, 0x54, 0x04, 0xc2, 0x00, 0x19];
+      var pl = mqttStr(clientId).concat(mqttStr(username), mqttStr(password));
+      var rem = vh.concat(pl);
+      return new Uint8Array([0x10].concat(mqttRemLen(rem.length), rem));
+    }
+    function buildMqttPublish(topic, payloadBytes, pktId) {
+      var vh = mqttStr(topic).concat([(pktId >> 8) & 0xff, pktId & 0xff]);
+      var remLen = vh.length + payloadBytes.length;
+      var head = [0x33].concat(mqttRemLen(remLen), vh);
+      var out = new Uint8Array(head.length + payloadBytes.length);
+      out.set(head, 0);
+      out.set(payloadBytes, head.length);
+      return out;
+    }
+
+    async function ensureConnected() {
+      if (ws && connected && ws.readyState === 1) return true;
+      if (connectingPromise) return await connectingPromise;
+      connectingPromise = (async function() {
+        var fetcher = rawOrigFetch || window.fetch;
+        var wtResp = await fetcher('/wapi/zppassport/get/wt', { credentials: 'include' });
+        var wtJson = await wtResp.json();
+        if (!wtJson || Number(wtJson.code) !== 0 || !wtJson.zpData || !wtJson.zpData.wt2) {
+          throw new Error('获取聊天令牌 wt2 失败');
+        }
+        var wt2 = String(wtJson.zpData.wt2);
+        var pageToken = (window._PAGE && window._PAGE.token) || '';
+        if (!pageToken) throw new Error('页面未找到 _PAGE.token');
+        var cid = 'ws-' + Math.random().toString(16).slice(2) + Math.random().toString(16).slice(2);
+        cid = cid.slice(0, 19);
+
+        return await new Promise(function(resolve, reject) {
+          var timer = setTimeout(function() {
+            try { sock.close(); } catch (_) {}
+            reject(new Error('BOSS 聊天通道连接超时'));
+          }, 8000);
+          var sock = new WebSocket('wss://ws6.zhipin.com/chatws', [wt2]);
+          sock.binaryType = 'arraybuffer';
+          sock.onopen = function() {
+            sock.send(buildMqttConnect(cid, pageToken + '|0', wt2));
+          };
+          sock.onmessage = function(ev) {
+            var u8 = new Uint8Array(ev.data || []);
+            if (!u8.length) return;
+            var ptype = u8[0] >> 4;
+            if (ptype === 2 && !connected) {
+              clearTimeout(timer);
+              if (u8.length >= 4 && u8[3] === 0) {
+                ws = sock;
+                connected = true;
+                resolve(true);
+              } else {
+                reject(new Error('BOSS 聊天鉴权被拒绝(' + (u8[3] || -1) + ')'));
+              }
+            } else if (ptype === 4 && u8.length >= 4) {
+              var ackId = (u8[2] << 8) | u8[3];
+              var cb = pendingAcks.get(ackId);
+              if (cb) {
+                pendingAcks.delete(ackId);
+                cb(true);
+              }
+            }
+          };
+          sock.onerror = function() {
+            clearTimeout(timer);
+            connected = false;
+            reject(new Error('BOSS 聊天 WebSocket 连接错误'));
+          };
+          sock.onclose = function() {
+            connected = false;
+            ws = null;
+          };
+        });
+      })();
+      try {
+        return await connectingPromise;
+      } finally {
+        connectingPromise = null;
+      }
+    }
+
+    async function fetchBossUid(meta) {
+      if (!meta || !meta.encryptBossId || !meta.securityId) return null;
+      var zpToken = getBossZpToken();
+      if (!zpToken) return null;
+      var fetcher = rawOrigFetch || window.fetch;
+      for (var attempt = 0; attempt < 3; attempt++) {
+        var fd = new FormData();
+        fd.append('bossId', meta.encryptBossId);
+        fd.append('securityId', meta.securityId);
+        fd.append('bossSrc', '0');
+        var r = await fetcher('/wapi/zpchat/geek/getBossData', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Zp_token': zpToken },
+          body: fd
+        });
+        var j = await r.json();
+        if (j && Number(j.code) === 0 && j.zpData && j.zpData.data && j.zpData.data.bossId) {
+          return {
+            bossUid: Number(j.zpData.data.bossId),
+            encryptBossId: String(j.zpData.data.encryptBossId || meta.encryptBossId)
+          };
+        }
+        await new Promise(function(res) { setTimeout(res, 600); });
+      }
+      return null;
+    }
+
+    return {
+      sendAutoGreeting: async function(meta, text) {
+        var myUid = Number(window._PAGE && (window._PAGE.uid || window._PAGE.userId));
+        if (!myUid) return { ok: false, error: '未获取当前用户 uid' };
+        var bossInfo = await fetchBossUid(meta);
+        if (!bossInfo || !bossInfo.bossUid) return { ok: false, error: '未获取到 Boss UID' };
+        await ensureConnected();
+        var payload = buildChatProtocolTextBytes(myUid, bossInfo.bossUid, bossInfo.encryptBossId, text);
+        var pktId = nextPktId;
+        nextPktId = (nextPktId % 65000) + 1;
+        var frame = buildMqttPublish('chat', payload, pktId);
+        return await new Promise(function(resolve) {
+          var t = setTimeout(function() {
+            pendingAcks.delete(pktId);
+            resolve({ ok: false, error: '等待 BOSS 签收超时' });
+          }, 5000);
+          pendingAcks.set(pktId, function() {
+            clearTimeout(t);
+            resolve({ ok: true, error: '' });
+          });
+          try {
+            ws.send(frame);
+          } catch (e) {
+            clearTimeout(t);
+            pendingAcks.delete(pktId);
+            resolve({ ok: false, error: String(e && e.message || e) });
+          }
+        });
+      }
+    };
+  })();
 
   function parseSalaryRangeK(salaryText) {
     var decoded = decodeBossSalary(salaryText);
@@ -1411,7 +1643,21 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           if (gRes && gRes.ok && gRes.text) {
             var gText = String(gRes.text).trim();
             try { navigator.clipboard.writeText(gText); } catch (_) {}
-            addPendingGreet(recordedCompany || '目标公司', realTitle, gText);
+            var sentAuto = false;
+            var autoErr = '';
+            try {
+              setLog('🚀 正在通过 BOSS 聊天通道自动发送 AI 招呼语...');
+              var wsRes = await bossMqttClient.sendAutoGreeting(freshMeta, gText);
+              sentAuto = !!(wsRes && wsRes.ok);
+              autoErr = (wsRes && wsRes.error) || '';
+            } catch (e) {
+              autoErr = String(e && e.message || e);
+            }
+            var gList = addPendingGreet(recordedCompany || '目标公司', realTitle, gText);
+            if (sentAuto && gList[0]) {
+              gList[0].sent = true;
+              savePendingGreets(gList);
+            }
             renderGreetList();
             postIpc({
               kind: 'delivery:update-greeting',
@@ -1420,7 +1666,12 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
               jobTitle: realTitle,
               greeting: gText
             });
-            setLog('✨ 已生成 AI 招呼语（点「💬 招呼语」或去沟通页发送）：' + gText.slice(0, 28) + '...');
+            if (sentAuto) {
+              markCard(nextCard, true, '✓ 已投+AI发消息');
+              setLog('✅ AI 招呼语已直接发给 Boss：' + gText.slice(0, 32) + '...');
+            } else {
+              setLog('⚠️ AI 招呼语已生成保存（直发失败:' + (autoErr || '通道未就绪') + '，可点💬招呼语）');
+            }
           } else if (gRes && gRes.text) {
             setLog('⚠️ AI 招呼语生成失败：' + String(gRes.text).slice(0, 36));
           }
