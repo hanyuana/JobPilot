@@ -227,9 +227,26 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
       <div class="field-row">
         <div>
           <div class="label">单平台每日投递上限</div>
-          <div class="hint">达到后 5 平台批量助手自动暂停防风控</div>
+          <div class="hint">达到后批量助手自动暂停防风控</div>
         </div>
         <input type="number" id="inp-limit" min="1" max="500" value="80" style="width:90px;">
+      </div>
+
+      <div class="field-row">
+        <div>
+          <div class="label">⏰ 定时分批挂机投递（防风控黄金作息）</div>
+          <div class="hint">到点自动启动 BOSS 轻投递，投完本轮上限自动收工</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="chk-sched">
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="field-row" style="margin-top:-6px;">
+        <input type="text" id="inp-sched-slots" placeholder="09:40, 14:30" style="flex:1;border:1px solid #d2d2d7;border-radius:8px;padding:6px 10px;font-size:12.5px;outline:none;">
+        <span class="hint">每轮最多</span>
+        <input type="number" id="inp-sched-max" min="1" max="100" value="20" style="width:72px;">
+        <span class="hint">个</span>
       </div>
 
       <div class="field">
@@ -282,7 +299,7 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
     </div>
     <div style="max-height:360px;overflow-y:auto;">
       <table>
-        <thead><tr><th>时间</th><th>平台</th><th>公司名称</th><th>投递岗位</th></tr></thead>
+        <thead><tr><th>时间</th><th>平台</th><th>公司名称</th><th>薪资</th><th>投递岗位</th></tr></thead>
         <tbody id="rec-body"></tbody>
       </table>
     </div>
@@ -330,13 +347,21 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
     var rawList = document.getElementById('txt-blacklist').value || '';
     var list = rawList.split(/[,，\n\r]+/).map(function(s) { return s.trim(); }).filter(Boolean);
     var limit = parseInt(document.getElementById('inp-limit').value, 10) || 80;
+    var slotsRaw = document.getElementById('inp-sched-slots').value || '';
+    var slots = slotsRaw.split(/[,，\s]+/).map(function(s) { return s.trim(); }).filter(function(s) { return /^\d{1,2}:\d{2}$/.test(s); });
+    var schedMax = parseInt(document.getElementById('inp-sched-max').value, 10) || 20;
     post({
       action: 'save_settings',
       settings: {
         proxyMode: currentProxyMode,
         preventSleep: document.getElementById('chk-sleep').checked,
         dailyLimitPerPlatform: Math.max(1, Math.min(500, limit)),
-        customBlacklist: list
+        customBlacklist: list,
+        schedule: {
+          enabled: document.getElementById('chk-sched').checked,
+          slots: slots.length ? slots : ['09:40', '14:30'],
+          maxPerRun: Math.max(1, Math.min(100, schedMax))
+        }
       }
     });
     var toast = document.getElementById('save-toast');
@@ -365,6 +390,10 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
     document.getElementById('inp-limit').value = limit;
     document.getElementById('limit-hint').textContent = '单平台上限 ' + limit;
     document.getElementById('txt-blacklist').value = (st.customBlacklist || []).join(', ');
+    var sched = st.schedule || {};
+    document.getElementById('chk-sched').checked = !!sched.enabled;
+    document.getElementById('inp-sched-slots').value = (sched.slots && sched.slots.length ? sched.slots : ['09:40', '14:30']).join(', ');
+    document.getElementById('inp-sched-max').value = sched.maxPerRun || 20;
 
     var byPlat = snap.todayByPlatform || {};
     var platHtml = PLATFORMS.map(function(p) {
@@ -527,7 +556,7 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
     document.getElementById('rec-count').textContent = '（共 ' + filtered.length + ' 条）';
     var tbody = document.getElementById('rec-body');
     if (!filtered.length) {
-      tbody.innerHTML = '<tr><td colspan="4" class="empty">暂无匹配的投递记录</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="5" class="empty">暂无匹配的投递记录</td></tr>';
       return;
     }
     window.__BH_FILTERED_RECS__ = filtered;
@@ -540,7 +569,7 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
         '<a class="jd-link" style="color:#7c3aed;" data-prep="' + idx + '">🎯 面试押题</a>' +
         (hasJd ? '<div class="jd-box" id="jd-box-' + idx + '">' + esc(r.jobDesc) + '</div>' : '') +
         '<div class="jd-box" id="prep-box-' + idx + '" style="background:#f5f3ff;border:1px solid #ddd6fe;"></div>';
-      return '<tr><td>' + esc(r.date + ' ' + dt) + '</td><td><span class="badge">' + esc(r.platform) + '</span></td><td>' + compCell + '</td><td>' + jobCell + '</td></tr>';
+      return '<tr><td>' + esc(r.date + ' ' + dt) + '</td><td><span class="badge">' + esc(r.platform) + '</span></td><td>' + compCell + '</td><td style="color:#008f8f;font-weight:500;">' + esc(r.salary || '-') + '</td><td>' + jobCell + '</td></tr>';
     }).join('');
     tbody.querySelectorAll('.jd-link[data-jd]').forEach(function(a) {
       a.onclick = function() {

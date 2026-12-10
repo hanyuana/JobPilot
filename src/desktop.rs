@@ -18,12 +18,13 @@ use wry::WebViewBuilderExtWindows;
 
 use crate::ai_center::{format_ai_center_render_js, AiCenterIpcMessage, AI_CENTER_HTML};
 use crate::ai_proxy::{
-    diagnose_ai_models, discover_local_magpie, execute_ai_quick_assist, execute_ai_resume_chat,
-    execute_streaming_ai_fetch, generate_interview_prep, generate_tailored_resume_html,
-    optimize_resume_from_jd_stats, AiQuickAssistRequest, AiTailorResumeRequest,
+    auto_rewrite_resume_from_jd_stats, diagnose_ai_models, discover_local_magpie,
+    execute_ai_quick_assist, execute_ai_resume_chat, execute_streaming_ai_fetch,
+    generate_interview_prep, generate_tailored_resume_html, optimize_resume_from_jd_stats,
+    AiQuickAssistRequest, AiTailorResumeRequest,
 };
 use crate::amap::{AmapCommuteRequest, AmapService};
-use crate::app_settings::{AppSettings, DeliveryLedger, ProxyMode};
+use crate::app_settings::{AppSettings, DeliveryLedger, ProxyMode, ScheduleConfig};
 use crate::backup::{
     default_app_data_dir, default_backup_filename, export_backup_zip, restore_backup_zip,
 };
@@ -94,8 +95,13 @@ pub enum UserEvent {
         platform: String,
         company: String,
         job_title: String,
+        salary: String,
         job_desc: String,
     },
+    /// Triggers a scheduled low-frequency auto-delivery round on BOSS
+    TriggerScheduledDelivery { max_per_run: u32 },
+    /// Shows a non-intrusive update badge on the top Tab Bar
+    NotifyUpdateAvailable { tag: String, url: String },
     /// Dashboard panel IPC action
     DashboardAction(DashboardIpcMessage),
     /// AI & Amap Center panel IPC action
@@ -219,6 +225,71 @@ pub fn run_desktop_app() -> Result<()> {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
+    // Shared schedule config for the background golden-hour delivery ticker
+    let shared_schedule = Arc::new(parking_lot::RwLock::new(app_settings.schedule.clone()));
+    {
+        let sched_ref = Arc::clone(&shared_schedule);
+        let sched_proxy = proxy.clone();
+        thread::spawn(move || {
+            let mut last_fired_key = String::new();
+            loop {
+                thread::sleep(Duration::from_secs(30));
+                let cfg: ScheduleConfig = sched_ref.read().clone();
+                if !cfg.enabled || cfg.slots.is_empty() {
+                    continue;
+                }
+                let now = chrono::Local::now();
+                let hhmm = now.format("%H:%M").to_string();
+                let key = format!("{} {}", now.format("%Y-%m-%d"), hhmm);
+                if key == last_fired_key {
+                    continue;
+                }
+                let matched = cfg.slots.iter().any(|s| {
+                    let norm = if s.len() == 4 { format!("0{s}") } else { s.clone() };
+                    norm == hhmm
+                });
+                if matched {
+                    last_fired_key = key;
+                    let _ = sched_proxy.send_event(UserEvent::TriggerScheduledDelivery {
+                        max_per_run: cfg.max_per_run.clamp(1, 100),
+                    });
+                }
+            }
+        });
+    }
+
+    // Silent background update check against GitHub Releases (5s after launch)
+    {
+        let upd_client = diag_http_client.clone();
+        let upd_proxy = proxy.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_secs(5));
+            let url = "https://api.github.com/repos/hanyuana/JobPilot/releases/latest";
+            let client = upd_client.client_for_url(url);
+            if let Ok(resp) = client
+                .get(url)
+                .header("User-Agent", "JobPilot-Updater")
+                .timeout(Duration::from_secs(8))
+                .send()
+            {
+                if resp.status().is_success() {
+                    if let Ok(json) = resp.json::<serde_json::Value>() {
+                        let tag = json["tag_name"].as_str().unwrap_or("").trim();
+                        let html_url = json["html_url"].as_str().unwrap_or("").trim();
+                        let cur = env!("CARGO_PKG_VERSION");
+                        let remote_ver = tag.trim_start_matches('v');
+                        if !remote_ver.is_empty() && remote_ver != cur && !html_url.is_empty() {
+                            let _ = upd_proxy.send_event(UserEvent::NotifyUpdateAvailable {
+                                tag: tag.to_string(),
+                                url: html_url.to_string(),
+                            });
+                        }
+                    }
+                }
+            }
+        });
+    }
+
     // Register global Boss Key (Alt + Shift + B) to toggle window visibility instantly
     let boss_key_proxy = proxy.clone();
     spawn_boss_key_listener(move || {
@@ -319,6 +390,9 @@ pub fn run_desktop_app() -> Result<()> {
                     }
                     TabBarIpcMessage::Reload => {
                         let _ = tab_ipc_proxy.send_event(UserEvent::MenuAction(AppMenuAction::Reload));
+                    }
+                    TabBarIpcMessage::OpenUpdate { url } => {
+                        let _ = open::that(&url);
                     }
                 }
             }
@@ -500,12 +574,14 @@ pub fn run_desktop_app() -> Result<()> {
                     platform,
                     company,
                     job_title,
+                    salary,
                     job_desc,
                 } => {
                     let _ = ipc_proxy.send_event(UserEvent::RecordDelivery {
                         platform,
                         company,
                         job_title,
+                        salary,
                         job_desc,
                     });
                 }
@@ -780,12 +856,14 @@ pub fn run_desktop_app() -> Result<()> {
                                             platform,
                                             company,
                                             job_title,
+                                            salary,
                                             job_desc,
                                         } => {
                                             let _ = p_proxy.send_event(UserEvent::RecordDelivery {
                                                 platform,
                                                 company,
                                                 job_title,
+                                                salary,
                                                 job_desc,
                                             });
                                         }
@@ -1231,15 +1309,34 @@ pub fn run_desktop_app() -> Result<()> {
                     platform,
                     company,
                     job_title,
+                    salary,
                     job_desc,
                 } => {
-                    ledger.record_delivery(&platform, &company, &job_title, &job_desc);
+                    ledger.record_delivery(&platform, &company, &job_title, &salary, &job_desc);
                     let _ = proxy.send_event(UserEvent::BroadcastRuntimeConfig);
                     if platform_webviews.contains_key(&PlatformTab::Dashboard) {
                         let _ = proxy.send_event(UserEvent::DashboardAction(
                             DashboardIpcMessage::Refresh,
                         ));
                     }
+                }
+                UserEvent::TriggerScheduledDelivery { max_per_run } => {
+                    send_windows_notification(
+                        "⏰ JobPilot 定时投递已启动",
+                        &format!("已按黄金时段自动开启 BOSS 轻投递（本轮上限 {max_per_run} 个，防风控）"),
+                    );
+                    let js = format!(
+                        "window.__BH_START_SCHEDULED_RUN__ && window.__BH_START_SCHEDULED_RUN__({max_per_run});"
+                    );
+                    let _ = proxy.send_event(UserEvent::EvaluateMainJs(js));
+                }
+                UserEvent::NotifyUpdateAvailable { tag, url } => {
+                    let tag_json = serde_json::to_string(&tag).unwrap_or_else(|_| "\"\"".to_string());
+                    let url_json = serde_json::to_string(&url).unwrap_or_else(|_| "\"\"".to_string());
+                    let js = format!(
+                        "window.__BH_SHOW_UPDATE__ && window.__BH_SHOW_UPDATE__({tag_json}, {url_json});"
+                    );
+                    let _ = tab_bar_webview.evaluate_script(&js);
                 }
                 UserEvent::DashboardAction(msg) => match msg {
                     DashboardIpcMessage::Refresh => {
@@ -1256,7 +1353,13 @@ pub fn run_desktop_app() -> Result<()> {
                         }
                     }
                     DashboardIpcMessage::SaveSettings { settings } => {
-                        app_settings = settings;
+                        // Preserve AI & Amap configs managed in AI Center while updating Dashboard fields
+                        app_settings.proxy_mode = settings.proxy_mode;
+                        app_settings.prevent_sleep = settings.prevent_sleep;
+                        app_settings.daily_limit_per_platform = settings.daily_limit_per_platform;
+                        app_settings.custom_blacklist = settings.custom_blacklist;
+                        app_settings.schedule = settings.schedule.clone();
+                        *shared_schedule.write() = app_settings.schedule.clone();
                         app_settings.save_to(&AppSettings::default_file_path());
                         settings_http_client.set_proxy_mode(app_settings.proxy_mode);
                         set_prevent_sleep(app_settings.prevent_sleep);
@@ -1595,6 +1698,7 @@ pub fn run_desktop_app() -> Result<()> {
                             platform: source,
                             company,
                             job_title: title,
+                            salary: String::new(),
                             job_desc: summary,
                         });
                     }
@@ -1734,6 +1838,22 @@ pub fn run_desktop_app() -> Result<()> {
                     }
                     AiCenterIpcMessage::SaveBaseResume { text } => {
                         let _ = proxy.send_event(UserEvent::DashboardAction(DashboardIpcMessage::SaveBaseResume { text }));
+                    }
+                    AiCenterIpcMessage::AutoRewriteResume { base_resume } => {
+                        let st = storage.clone();
+                        let client = diag_http_client.clone();
+                        let ledger_clone = ledger.clone();
+                        let proxy_clone = proxy.clone();
+                        thread::spawn(move || {
+                            let (_cnt, brief) = ledger_clone.build_aggregated_jd_brief();
+                            let (ok, text) = match auto_rewrite_resume_from_jd_stats(&st, &client, &base_resume, &brief) {
+                                Ok(reply) => (true, reply),
+                                Err(err) => (false, err),
+                            };
+                            let t_json = serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".to_string());
+                            let js = format!("window.__BH_AIC_REWRITE_RESULT__ && window.__BH_AIC_REWRITE_RESULT__({ok}, {t_json});");
+                            let _ = proxy_clone.send_event(UserEvent::EvaluatePlatformJs(PlatformTab::AiCenter, js));
+                        });
                     }
                     AiCenterIpcMessage::OptimizeResume { base_resume } => {
                         let st = storage.clone();

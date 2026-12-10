@@ -139,6 +139,7 @@ impl PlatformTab {
 pub enum TabBarIpcMessage {
     Switch { tab: String },
     Reload,
+    OpenUpdate { url: String },
 }
 
 pub fn tab_bar_bounds(logical_width: f64) -> Rect {
@@ -257,6 +258,7 @@ pub const TAB_BAR_HTML: &str = r#"<!DOCTYPE html>
       <button class="tab" data-tab="job51" style="--accent:#f97316"><span class="dot"></span>前程无忧</button>
     </div>
     <div class="right">
+      <button class="pill" id="update-pill" style="display:none;cursor:pointer;background:#ecfdf5;color:#15803d;border-color:rgba(21,128,61,0.25);font-weight:600;" title="发现新版本，点击前往 GitHub Releases 下载">⬆ 新版</button>
       <button class="tab" data-tab="aicenter" style="--accent:#8b5cf6"><span class="dot"></span>🤖 AI / 高德</button>
       <button class="tab" data-tab="dashboard" style="--accent:#007aff"><span class="dot"></span>📊 总览与台账</button>
       <div class="pill" title="已打开的平台会在后台保持运行，可同时在多个平台并行投递">
@@ -279,6 +281,16 @@ pub const TAB_BAR_HTML: &str = r#"<!DOCTYPE html>
     document.getElementById('reload-btn').addEventListener('click', function() {
       post({ action: 'reload' });
     });
+    var updateUrl = '';
+    var updatePill = document.getElementById('update-pill');
+    updatePill.addEventListener('click', function() {
+      if (updateUrl) post({ action: 'openupdate', url: updateUrl });
+    });
+    window.__BH_SHOW_UPDATE__ = function(tag, url) {
+      updateUrl = url || '';
+      updatePill.textContent = '⬆ 新版 ' + tag;
+      updatePill.style.display = 'inline-flex';
+    };
     window.__BH_SYNC_TABS__ = function(activeId, loadedIds) {
       var loadedSet = new Set(loadedIds || []);
       tabs.forEach(function(btn) {

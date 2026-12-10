@@ -135,6 +135,29 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
   var dedupApplied = true;
   var autoNextPage = true;
 
+  function parseSalaryRangeK(text) {
+    var s = String(text || '');
+    var km = s.match(/(\d+)\s*[-~]\s*(\d+)\s*[kK]/);
+    if (km) return { minK: parseInt(km[1], 10) || 0, maxK: parseInt(km[2], 10) || 0, raw: km[0] };
+    var wm = s.match(/(\d+(?:\.\d+)?)\s*[-~]\s*(\d+(?:\.\d+)?)\s*万/);
+    if (wm) {
+      return {
+        minK: Math.round((parseFloat(wm[1]) || 0) * 10),
+        maxK: Math.round((parseFloat(wm[2]) || 0) * 10),
+        raw: wm[0]
+      };
+    }
+    var qm = s.match(/(\d+(?:\.\d+)?)\s*[-~]\s*(\d+(?:\.\d+)?)\s*千/);
+    if (qm) {
+      return {
+        minK: Math.round(parseFloat(qm[1]) || 0),
+        maxK: Math.round(parseFloat(qm[2]) || 0),
+        raw: qm[0]
+      };
+    }
+    return { minK: 0, maxK: 0, raw: '' };
+  }
+
   function normCompany(s) {
     return String(s || '')
       .replace(/股份有限公司|有限责任公司|有限公司/g, '')
@@ -252,6 +275,7 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
         '<div class="bh-mp-row"><label style="display:flex;align-items:center;gap:4px;cursor:pointer;font-size:12px;"><input id="bh-mp-outsource" type="checkbox"> 屏蔽外包/Free</label><label style="display:flex;align-items:center;gap:4px;cursor:pointer;font-size:12px;"><input id="bh-mp-autonext" type="checkbox" checked> 自动翻页</label><span id="bh-mp-stat" class="bh-mp-stat" style="margin-left:auto;"></span></div>' +
         '<div class="bh-mp-row"><label style="display:flex;align-items:center;gap:4px;cursor:pointer;font-size:12px;"><input id="bh-mp-ai-en" type="checkbox"> 🤖 AI筛选打分</label><span style="font-size:12px;color:#64748b;">最低分</span><input id="bh-mp-ai-min" class="bh-mp-input" type="number" min="1" max="100" value="65" style="flex:0 0 54px;min-width:54px;padding:3px 6px;"></div>' +
         '<div class="bh-mp-row"><input id="bh-mp-kw" class="bh-mp-input" type="text" placeholder="目标岗位词(模糊匹配,如 前端开发)"></div>' +
+        '<div class="bh-mp-row"><span style="font-size:12px;color:#64748b;">月薪(K)</span><input id="bh-mp-sal-min" class="bh-mp-input" type="number" min="0" max="200" placeholder="最低" style="flex:0 0 64px;min-width:64px;padding:3px 6px;"><span style="color:#94a3b8;">~</span><input id="bh-mp-sal-max" class="bh-mp-input" type="number" min="0" max="300" placeholder="最高" style="flex:0 0 64px;min-width:64px;padding:3px 6px;"></div>' +
         '<div class="bh-mp-row">' +
           '<button id="bh-mp-batch" type="button" class="bh-mp-btn primary">' + (platform.safeSemiAuto ? '🛡️ 半自动定位下一岗' : '▶ 开始 AI 自动投递') + '</button>' +
           '<span id="bh-mp-batch-status" class="bh-mp-stat">' + (platform.safeSemiAuto ? '领英防封保护模式' : '') + '</span>' +
@@ -274,6 +298,8 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
     var chkAi = panel.querySelector('#bh-mp-ai-en');
     var aiMinInput = panel.querySelector('#bh-mp-ai-min');
     var kwInput = panel.querySelector('#bh-mp-kw');
+    var salMinInput = panel.querySelector('#bh-mp-sal-min');
+    var salMaxInput = panel.querySelector('#bh-mp-sal-max');
     var statEl = panel.querySelector('#bh-mp-stat');
     var batchBtn = panel.querySelector('#bh-mp-batch');
     var batchStatus = panel.querySelector('#bh-mp-batch-status');
@@ -288,6 +314,10 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
     aiMinInput.value = localStorage.getItem('__BH_MP_AI_MIN__') || '65';
     autoNextPage = chkNext.checked;
     kwInput.value = localStorage.getItem('__BH_INCLUDE_KW__') || '';
+    salMinInput.value = localStorage.getItem('__BH_MP_SAL_MIN__') || '';
+    salMaxInput.value = localStorage.getItem('__BH_MP_SAL_MAX__') || '';
+    salMinInput.oninput = function() { localStorage.setItem('__BH_MP_SAL_MIN__', salMinInput.value.trim()); applyDomFilter(); };
+    salMaxInput.oninput = function() { localStorage.setItem('__BH_MP_SAL_MAX__', salMaxInput.value.trim()); applyDomFilter(); };
     chkNext.onchange = function() {
       autoNextPage = chkNext.checked;
       localStorage.setItem('__BH_MP_AUTONEXT__', chkNext.checked ? '1' : '0');
@@ -325,6 +355,8 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
       var customBl = runtimeCfg.customBlacklist || [];
       var total = cards.length;
       var hidden = 0;
+      var minSal = parseInt(salMinInput.value, 10) || 0;
+      var maxSal = parseInt(salMaxInput.value, 10) || 0;
       for (var i = 0; i < cards.length; i++) {
         var card = cards[i];
         var fullText = card.textContent || '';
@@ -336,6 +368,11 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
         if (chkOut.checked && OUTSOURCE_RE.test(fullText)) hide = true;
         if (!hide && CAMPUS_RE.test(cleanTitle)) hide = true;
         if (!hide && NON_TECH_TITLE_RE.test(cleanTitle) && !SOFT_WHITELIST_RE.test(cleanTitle)) hide = true;
+        if (!hide && (minSal > 0 || maxSal > 0)) {
+          var sr = parseSalaryRangeK(fullText.slice(0, 260));
+          if (minSal > 0 && sr.minK > 0 && sr.minK < minSal) hide = true;
+          if (maxSal > 0 && sr.minK > 0 && sr.minK > maxSal) hide = true;
+        }
         if (!hide && customBl.length > 0 && customBl.some(function(b) { return b && lowerFull.indexOf(b.toLowerCase()) !== -1; })) {
           hide = true;
         }
@@ -594,10 +631,11 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
 
           // 3. 点击投递并自动处理简历确认弹窗（领英为防封号采用半自动高亮确认模式）
           try {
+            var srRec = parseSalaryRangeK(cardText.slice(0, 260));
             if (platform.safeSemiAuto) {
               card.style.outline = '2px solid #0a66c2';
               batchStatus.textContent = '已高亮匹配岗，请人工确认 Easy Apply（防领英封号）';
-              postIpc({ kind: 'delivery:record', platform: platform.name, company: compName, jobTitle: jobTitle, jobDesc: cardText.slice(0, 1000) });
+              postIpc({ kind: 'delivery:record', platform: platform.name, company: compName, jobTitle: jobTitle, salary: srRec.raw, jobDesc: cardText.slice(0, 1000) });
               stopFlag = true;
               break;
             }
@@ -606,7 +644,7 @@ pub const MULTI_PLATFORM_HELPER_JS: &str = r#"(function() {
             deliveredCards.add(card);
             totalClicked++;
             if (!chkAi.checked) markCardAi(card, true, '✓ 已投递');
-            postIpc({ kind: 'delivery:record', platform: platform.name, company: compName, jobTitle: jobTitle, jobDesc: cardText.slice(0, 1000) });
+            postIpc({ kind: 'delivery:record', platform: platform.name, company: compName, jobTitle: jobTitle, salary: srRec.raw, jobDesc: cardText.slice(0, 1000) });
             batchStatus.textContent = '已投 ' + totalClicked + ' · 跳过 ' + totalSkipped + '（今日 ' + Math.max(runtimeCfg.todayCount, totalClicked) + '/' + runtimeCfg.dailyLimit + '）';
           } catch (_) {}
 

@@ -53,6 +53,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     aiApiKey: '',
     aiModel: 'deepseek-chat',
     aiFilterEnable: false,
+    aiCustomGreet: false,
     aiMinScore: 70
   };
 
@@ -604,6 +605,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
             '<label class="bh-chk"><input type="checkbox" id="c-inactive"> 过滤不活跃Boss</label>' +
             '<label class="bh-chk"><input type="checkbox" id="c-dedup"> 跨平台同公司去重</label>' +
             '<label class="bh-chk"><input type="checkbox" id="c-autonext"> 自动翻页续投</label>' +
+            '<label class="bh-chk" title="投递后由 AI 生成针对该岗位的个性化破冰招呼语并自动复制"><input type="checkbox" id="c-aigreet"> AI定制招呼语</label>' +
             '<span style="margin-left:auto;font-size:11.5px;color:#86868b;">AI 模型 / 高德通勤 / 主简历请前往顶部「🤖 AI / 高德」中心统一配置</span>' +
           '</div>' +
           '<div class="bh-grid">' +
@@ -640,6 +642,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     $('#c-inactive').checked = cfg.filterInactive;
     $('#c-dedup').checked = cfg.dedupCrossPlatform;
     $('#c-autonext').checked = cfg.autoNextPage;
+    $('#c-aigreet').checked = !!cfg.aiCustomGreet;
     $('#c-inc').value = cfg.includeKw;
     $('#bh-quick-inc').value = cfg.includeKw;
     $('#bh-quick-ai').checked = cfg.aiFilterEnable;
@@ -668,6 +671,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       cfg.filterInactive = $('#c-inactive').checked;
       cfg.dedupCrossPlatform = $('#c-dedup').checked;
       cfg.autoNextPage = $('#c-autonext').checked;
+      cfg.aiCustomGreet = $('#c-aigreet').checked;
       cfg.includeKw = $('#c-inc').value.trim();
       cfg.excludeKw = $('#c-exc').value.trim();
       cfg.excludeCompany = $('#c-comp').value.trim();
@@ -719,6 +723,15 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     var skipCount = 0;
     var deliveredCards = new WeakSet();
     var roundVisited = new WeakSet();
+    var scheduledCap = 0;
+    var sentThisRun = 0;
+
+    window.__BH_START_SCHEDULED_RUN__ = function(maxPerRun) {
+      if (running || !isBossJobListPage()) return;
+      scheduledCap = Math.max(1, Number(maxPerRun) || 20);
+      setLog('⏰ 定时投递已自动启动（本轮上限 ' + scheduledCap + ' 个）');
+      runBtn.click();
+    };
 
     function updateStatPill() {
       var today = Math.max(runtimeCfg.todayCount || 0, sentCount);
@@ -935,6 +948,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       }
       running = true;
       stopFlag = false;
+      sentThisRun = 0;
       roundVisited = new WeakSet();
       runBtn.className = 'bh-btn danger';
       runBtn.textContent = '⏹ 停止投递 (Esc)';
@@ -950,6 +964,10 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         }
         if (Math.max(runtimeCfg.todayCount, sentCount) >= runtimeCfg.dailyLimit) {
           setLog('✅ 已达到今日单平台投递上限 (' + runtimeCfg.dailyLimit + ')');
+          break;
+        }
+        if (scheduledCap > 0 && sentThisRun >= scheduledCap) {
+          setLog('⏰ 本轮定时投递已完成（共投 ' + sentThisRun + ' 个，自动收工防风控）');
           break;
         }
 
@@ -1210,6 +1228,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
 
         deliveredCards.add(nextCard);
         sentCount++;
+        sentThisRun++;
         markCard(nextCard, true, '✓ 已投递');
         updateStatPill();
         var recordedCompany = (meta && meta.brandName) || compText || detail.company;
@@ -1219,8 +1238,23 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           platform: 'BOSS 直聘',
           company: recordedCompany,
           jobTitle: realTitle,
+          salary: realSalary,
           jobDesc: (detail.desc || '').slice(0, 1800)
         });
+
+        if (cfg.aiCustomGreet && detail.desc) {
+          setLog('✨ AI 正在生成专属破冰招呼语...');
+          var gRes = await callHost('ai:quick-assist', {
+            mode: 'greet',
+            platform: 'BOSS 直聘',
+            pageTitle: realTitle + ' - ' + (recordedCompany || ''),
+            jdText: detail.desc.slice(0, 1800)
+          }, 30000);
+          if (gRes && gRes.ok && gRes.text) {
+            try { navigator.clipboard.writeText(gRes.text); } catch (_) {}
+            setLog('✨ 已生成并复制专属招呼语：' + gRes.text.slice(0, 36) + '...');
+          }
+        }
 
         // 拟人防风控停顿：默认 8-15 秒，每连续投递 10 个自动休息 25 秒
         var minSec = Math.max(5, cfg.delayMinSec || 8);
@@ -1234,6 +1268,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       }
 
       running = false;
+      scheduledCap = 0;
       runBtn.className = 'bh-btn primary';
       runBtn.textContent = '▶ 开始自动投递';
     };

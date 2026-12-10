@@ -110,6 +110,35 @@ impl Default for GlobalAmapConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ScheduleConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_schedule_slots")]
+    pub slots: Vec<String>,
+    #[serde(default = "default_schedule_max_per_run")]
+    pub max_per_run: u32,
+}
+
+fn default_schedule_slots() -> Vec<String> {
+    vec!["09:40".to_string(), "14:30".to_string()]
+}
+
+fn default_schedule_max_per_run() -> u32 {
+    20
+}
+
+impl Default for ScheduleConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            slots: default_schedule_slots(),
+            max_per_run: default_schedule_max_per_run(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     #[serde(default)]
     pub proxy_mode: ProxyMode,
@@ -123,6 +152,8 @@ pub struct AppSettings {
     pub ai: GlobalAiConfig,
     #[serde(default)]
     pub amap: GlobalAmapConfig,
+    #[serde(default)]
+    pub schedule: ScheduleConfig,
 }
 
 fn default_daily_limit() -> u32 {
@@ -138,6 +169,7 @@ impl Default for AppSettings {
             custom_blacklist: Vec::new(),
             ai: GlobalAiConfig::default(),
             amap: GlobalAmapConfig::default(),
+            schedule: ScheduleConfig::default(),
         }
     }
 }
@@ -184,6 +216,8 @@ pub struct DeliveryRecord {
     pub platform: String,
     pub company: String,
     pub job_title: String,
+    #[serde(default)]
+    pub salary: String,
     #[serde(default)]
     pub job_desc: String,
     pub date: String,
@@ -261,7 +295,14 @@ impl DeliveryLedger {
             .to_lowercase()
     }
 
-    pub fn record_delivery(&self, platform: &str, company: &str, job_title: &str, job_desc: &str) {
+    pub fn record_delivery(
+        &self,
+        platform: &str,
+        company: &str,
+        job_title: &str,
+        salary: &str,
+        job_desc: &str,
+    ) {
         let company_clean = company.trim();
         let title_clean = job_title.trim();
         if company_clean.is_empty() && title_clean.is_empty() {
@@ -276,6 +317,7 @@ impl DeliveryLedger {
             platform: platform.trim().to_string(),
             company: company_clean.to_string(),
             job_title: title_clean.to_string(),
+            salary: salary.trim().to_string(),
             job_desc: desc_clean,
             date: today,
             timestamp_ms: ts,
@@ -378,7 +420,7 @@ impl DeliveryLedger {
 
     pub fn export_csv(&self, dest: &Path) -> std::io::Result<usize> {
         let guard = self.records.read();
-        let mut out = String::from("\u{FEFF}日期,时间,平台,公司名称,投递岗位,招聘要求\r\n");
+        let mut out = String::from("\u{FEFF}日期,时间,平台,公司名称,投递岗位,薪资范围,招聘要求\r\n");
         let csv_escape = |s: &str| -> String {
             if s.contains([',', '"', '\n', '\r']) {
                 format!("\"{}\"", s.replace('"', "\"\""))
@@ -391,12 +433,13 @@ impl DeliveryLedger {
                 .map(|dt| dt.with_timezone(&Local).format("%H:%M:%S").to_string())
                 .unwrap_or_default();
             out.push_str(&format!(
-                "{},{},{},{},{},{}\r\n",
+                "{},{},{},{},{},{},{}\r\n",
                 csv_escape(&r.date),
                 csv_escape(&time_str),
                 csv_escape(&r.platform),
                 csv_escape(&r.company),
                 csv_escape(&r.job_title),
+                csv_escape(&r.salary),
                 csv_escape(&r.job_desc),
             ));
         }
@@ -498,8 +541,8 @@ mod tests {
             chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
         let ledger = DeliveryLedger::new(&path);
-        ledger.record_delivery("BOSS 直聘", "北京示例科技有限公司", "前端工程师", "熟悉 Vue3、TypeScript 和性能优化");
-        ledger.record_delivery("猎聘", "示例科技", "资深前端", "精通 React、TypeScript 与工程化");
+        ledger.record_delivery("BOSS 直聘", "北京示例科技有限公司", "前端工程师", "20-30K", "熟悉 Vue3、TypeScript 和性能优化");
+        ledger.record_delivery("猎聘", "示例科技", "资深前端", "25-35K", "精通 React、TypeScript 与工程化");
 
         let snap = ledger.snapshot(&AppSettings::default(), None);
         assert_eq!(snap.today_total, 2);

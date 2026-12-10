@@ -731,6 +731,30 @@ pub fn optimize_resume_from_jd_stats(
     execute_ai_raw_prompt(storage, http_client, &prompt)
 }
 
+/// Automatically rewrites the user's complete master resume based on aggregated JD requirements,
+/// returning clean ready-to-save resume text (strictly grounded in real experience).
+pub fn auto_rewrite_resume_from_jd_stats(
+    storage: &ExtensionStorage,
+    http_client: &BackgroundHttpClient,
+    base_resume: &str,
+    jd_stats_brief: &str,
+) -> Result<String, String> {
+    if base_resume.trim().len() < 20 {
+        return Err("请先导入或粘贴您的原始简历内容（至少 20 字）".to_string());
+    }
+    let resume_snip: String = base_resume.chars().take(7500).collect();
+    let jd_snip: String = jd_stats_brief.chars().take(5000).collect();
+    let prompt = format!(
+        "你是顶级中文简历精修专家。请根据【近期投递岗位高频招聘要求统计】自动直接修改并重写求职者的【原始简历】。\n\
+         严格要求：\n\
+         1. 绝不捏造学历、公司名称、起止时间、工作年限或不存在的项目。\n\
+         2. 保留求职者真实基本信息与联系方式，使用更专业、贴合市场高频技术词（如前端工程化、性能优化、AI/Agent 应用落地、全栈协作）的表达方式与 STAR 量化结构重写核心优势、技能清单与项目经历。\n\
+         3. 直接输出修改后的完整纯文本简历（使用【基本信息】【核心优势】【专业技能】【工作经历】【项目经历】【教育背景】清晰分节），不要输出任何开场白、解释说明或 Markdown 代码块包裹。\n\n\
+         {jd_snip}\n\n【求职者原始简历】\n{resume_snip}"
+    );
+    execute_ai_raw_prompt(storage, http_client, &prompt)
+}
+
 /// Generates targeted interview prep questions & answer outlines for a specific applied company & JD.
 pub fn generate_interview_prep(
     storage: &ExtensionStorage,
