@@ -1,8 +1,8 @@
 # JobPilot 项目维护交接文档（致 WorkBuddy / 后续维护者）
 
 > **最后更新**：2026-12-10  
-> **当前分支与提交**：`main` @ `4f7572b`  
-> **当前版本**：`Cargo.toml` 为 `1.1.0`，本地最新便携/安装包为 `dist/JobPilot-Portable-1.1.3.exe`（已包含最新修复，尚未打 `v1.1.3` GitHub Release 标签）  
+> **当前分支与提交**：`main` @ `80b4d37`  
+> **当前版本**：`Cargo.toml` 仍为 `1.1.0`；本地最新便携/安装包为 `dist/JobPilot-Portable-1.1.4.exe`（含 MQTT 心跳修复）。GitHub Release **仅发布到 `v1.1.0`**，`v1.1.1`~`v1.1.4` 全部只在本地 `dist/`，无对应 tag。  
 > **GitHub 仓库**：`https://github.com/hanyuana/JobPilot`  
 > **本地工作区**：`e:\edge\BossHelper`（原名 BossHelper，已彻底重写并更名为 **JobPilot**，所有历史 Electron 与 4.65MB 旧版 `boss.js` 均已清除）
 
@@ -23,7 +23,7 @@
    - **高德地图通勤过滤**：直线距离 + 实时通勤耗时测算（由 Rust 后端 `src/amap.rs` 调用高德 API）
    - **AI 智能打分筛选**：结合主简历 + 个人红线/偏好 Prompt 评分
    - **官方同源 `POST /wapi/zpgeek/friend/add.json` 直投**（带 `Zp_token: bst` 与 `120位BOSS` 提醒自动确认，参数缺失时回退 DOM 点击并轮询 4.5s，透出 BOSS 真实报错原因）
-   - **AI 定制破冰招呼语全自动发送**：通过零依赖原生 **MQTT-over-WebSocket (`wss://ws6.zhipin.com/chatws`) + `TechwolfChatProtocol` Protobuf** 直接推送给 Boss；同时写入本地台账、顶部 `💬 招呼语(N)` 面板，并在 BOSS 聊天页 `/web/geek/chat` 提供兜底一键/自动补发浮条
+   - **AI 定制破冰招呼语全自动发送**：通过零依赖原生 **MQTT-over-WebSocket (`wss://ws6.zhipin.com/chatws`) + `TechwolfChatProtocol` Protobuf** 直接推送给 Boss（带 **20 秒 `PINGREQ` 心跳保活**，避免默认 15~28 秒投递间隔下通道被服务端按 keepalive=25s 断开）；同时写入本地台账、顶部 `💬 招呼语(N)` 面板，并在 BOSS 聊天页 `/web/geek/chat` 提供兜底一键/自动补发浮条
    - **单岗位定制 A4 PDF 简历**：一键按当前选中岗位 JD 定制并导出 A4 PDF
    - **防风控拟人节奏**：打开详情后模拟阅读滚动 + 随机间隔（默认 15~28 秒）+ 每连续投 10 个自动休息 25 秒 + 安全验证/上限弹窗自动暂停并聚焦提醒
 3. **猎聘 / 智联 / 脉脉 / 拉勾 / 国聘 / 应届生 / 前程无忧 / 领英 多平台引擎**（`src/multi_platform.rs`）：
@@ -82,6 +82,9 @@
    - 用户本机安装了 Magpie（`E:\magpie\magpie.exe`），默认暴露 OpenAI 兼容网关 `http://127.0.0.1:3425/v1`，模型配置位于 `~\.workbuddy\models.json`。`src/ai_proxy.rs` 中的 `discover_local_magpie()` 已支持自动发现，且允许 `127.0.0.1` / `localhost` 留空 `api_key`。
 7. **Dashboard 保存设置时不可覆盖 AI / 高德配置**：
    - `src/desktop.rs` 处理 Dashboard `save_settings` 时，务必保留原 `settings.ai` 和 `settings.amap` 字段（Dashboard 页面表单不包含 AI/高德字段）。
+8. **版本号与 Release 必须绑定，且更新检测只比对「不相等」**：
+   - `src/desktop.rs` 中更新判断用的是 `remote_ver != cur`（不做大小比较）。若只把 `Cargo.toml` 升到 `1.2.0` 却**没有**同步发布 `v1.2.0` Release，线上最新仍是 `v1.1.0`，客户端会把它当成「发现新版本」弹出降级提示。
+   - 因此升版本号必须与 `git tag` + 推送 CI 发布在同一次操作里完成；只做本地打包时，**保持 `Cargo.toml` 不动**，仅递增 `dist/` 文件名（如 `1.1.4`）。
 
 ---
 
@@ -126,11 +129,12 @@ git push origin v1.1.3
 ## 五、当前状态与建议后续维护方向
 
 ### 当前待收尾小项
-- `Cargo.toml` 版本号仍为 `1.1.0`，而 `main` 分支已包含 `1.1.1`~`1.1.3` 的三次重要增强（修复 `job/detail` `securityId`、真实报错透出、`POST /friend/add.json`、原生 MQTT 自动发 AI 招呼语、全平台目标城市硬过滤）。下次发版时建议直接将 `Cargo.toml` 升至 **`1.2.0`** 并打 `v1.2.0` 标签发布 GitHub Release。
+- `Cargo.toml` 版本号仍为 `1.1.0`，而 `main` 分支已包含 `1.1.1`~`1.1.4` 的多项增强。下次发版时建议直接将 `Cargo.toml` 升至 **`1.2.0`**、打 `v1.2.0` 标签并发布 GitHub Release（三条动作必须同一批完成，理由见「红线 8」）。
+- GitHub 目前只有 `v1.0.0` / `v1.1.0` 两个 Release，`v1.1.1`~`v1.1.4` 的修复只有本地 `dist/` 产物，仓库里没有 tag，CI 也从未构建过这几个版本。
 
 ### 推荐优先迭代项
-1. **实测与加固 BOSS MQTT 自动发招呼语**：
-   - 观察不同 BOSS 账号下 `wss://ws6.zhipin.com/chatws` 的长连接心跳（目前 `keepalive: 25`，若单轮投递间隔 > 25 秒连接可能被服务端断开，当前代码在 `onclose` 会重置 `ws = null` 并在下次发消息自动重连；后续可按需加上 20s `PINGREQ (0xC0 0x00)` 心跳保活）。
+1. **实测 BOSS MQTT 心跳效果（已实现，待真机验证）**：
+   - 已加入 20s `PINGREQ (0xC0 0x00)` 心跳、`onclose/onerror` 停表并清空 `pendingAcks`、发送前 `readyState` 复检。下一步需要在真实账号下连续投递 20+ 个岗位，确认不再出现「等待 BOSS 签收超时」与静默断线重连。
 2. **猎聘 / 智联等平台的 AI 破冰招呼语同步**：
    - 目前只有 BOSS 直聘在投递后自动发 AI 招呼语并回写台账 `greeting` 字段，后续可将多平台助手的 AI 招呼语也打通回写。
 3. **清理 `dist/` 历史旧产物**：
