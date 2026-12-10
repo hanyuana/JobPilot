@@ -38,6 +38,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     excludeKw: '',
     excludeCompany: '',
     minSalaryK: 0,
+    maxSalaryK: 0,
     delayMinSec: 15,
     delayMaxSec: 28,
     amapEnable: false,
@@ -328,7 +329,10 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         salaryDesc: String(j.salaryDesc || ''),
         brandName: String(j.brandName || ''),
         goldHunter: Number(j.goldHunter || 0),
-        activeTimeDesc: String(j.activeTimeDesc || '')
+        activeTimeDesc: String(j.activeTimeDesc || ''),
+        securityId: String(j.securityId || ''),
+        encryptJobId: String(j.encryptJobId || ''),
+        lid: String(j.lid || '')
       };
       var k1 = (String(j.jobName).trim() + '|' + meta.brandName.trim()).toLowerCase();
       jobMetaByKey.set(k1, meta);
@@ -410,15 +414,45 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     return out;
   }
 
-  function parseMinSalaryK(salaryText) {
+  function getCookieVal(name) {
+    var m = document.cookie.match(new RegExp('(?:^|;\\s*)' + name + '=([^;]*)'));
+    return m ? decodeURIComponent(m[1]) : '';
+  }
+
+  async function tryApiGreet(meta) {
+    if (!meta || !meta.securityId || !meta.encryptJobId) return { attempted: false, ok: false, message: '' };
+    try {
+      var u = new URL('/wapi/zpgeek/friend/add.json', location.origin);
+      u.searchParams.set('securityId', meta.securityId);
+      u.searchParams.set('jobId', meta.encryptJobId);
+      if (meta.lid) u.searchParams.set('lid', meta.lid);
+      var headers = { 'X-Requested-With': 'XMLHttpRequest' };
+      var zpToken = getCookieVal('bst');
+      if (zpToken) headers['zp_token'] = zpToken;
+      var resp = await fetch(u.toString(), { method: 'GET', credentials: 'include', headers: headers });
+      if (!resp.ok) return { attempted: true, ok: false, message: 'HTTP ' + resp.status };
+      var json = await resp.json();
+      if (json && Number(json.code) === 0) {
+        return { attempted: true, ok: true, message: '' };
+      }
+      return { attempted: true, ok: false, message: String((json && json.message) || '接口返回失败') };
+    } catch (e) {
+      return { attempted: false, ok: false, message: String(e && e.message || e) };
+    }
+  }
+
+  function parseSalaryRangeK(salaryText) {
     var decoded = decodeBossSalary(salaryText);
     var m = decoded.match(/(\d+)\s*[-~]\s*(\d+)\s*[kK]/);
-    if (m) return parseInt(m[1], 10) || 0;
+    if (m) return { minK: parseInt(m[1], 10) || 0, maxK: parseInt(m[2], 10) || 0 };
     var ym = decoded.match(/(\d+)\s*[-~]\s*(\d+)\s*元\s*\/\s*月/);
-    if (ym) return Math.round((parseInt(ym[1], 10) || 0) / 1000);
+    if (ym) return { minK: Math.round((parseInt(ym[1], 10) || 0) / 1000), maxK: Math.round((parseInt(ym[2], 10) || 0) / 1000) };
     var dm = decoded.match(/(\d+)\s*[-~]\s*(\d+)\s*元\s*\/\s*天/);
-    if (dm) return Math.max(1, Math.round(((parseInt(dm[1], 10) || 0) * 22) / 1000));
-    return 0;
+    if (dm) {
+      var k = Math.max(1, Math.round(((parseInt(dm[1], 10) || 0) * 22) / 1000));
+      return { minK: k, maxK: k };
+    }
+    return { minK: 0, maxK: 0 };
   }
 
   function detectCurrentExpectText() {
@@ -576,7 +610,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
             '<div class="bh-field"><label>目标岗位词（智能模糊匹配）</label><input class="bh-inp" id="c-inc" placeholder="如 前端开发"></div>' +
             '<div class="bh-field"><label>标题排除词（逗号分隔）</label><input class="bh-inp" id="c-exc" placeholder="如 实习,驻场,销售"></div>' +
             '<div class="bh-field"><label>公司排除词（逗号分隔）</label><input class="bh-inp" id="c-comp" placeholder="如 某外包公司"></div>' +
-            '<div class="bh-field"><label>最低月薪下限 (K，0为不限)</label><input class="bh-inp" type="number" id="c-sal" min="0" max="200"></div>' +
+            '<div class="bh-field"><label>月薪区间 (K，最低 ~ 最高，0为不限)</label><div style="display:flex;gap:6px;align-items:center;"><input class="bh-inp" type="number" id="c-sal" min="0" max="200" style="width:50%;" placeholder="最低"><span style="color:#86868b;">~</span><input class="bh-inp" type="number" id="c-sal-max" min="0" max="300" style="width:50%;" placeholder="最高"></div></div>' +
             '<div class="bh-field"><label>投递最短间隔 (秒)</label><input class="bh-inp" type="number" id="c-dmin" min="2" max="60"></div>' +
             '<div class="bh-field"><label>投递最长间隔 (秒)</label><input class="bh-inp" type="number" id="c-dmax" min="3" max="120"></div>' +
           '</div>' +
@@ -622,6 +656,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     $('#c-exc').value = cfg.excludeKw;
     $('#c-comp').value = cfg.excludeCompany;
     $('#c-sal').value = cfg.minSalaryK;
+    $('#c-sal-max').value = cfg.maxSalaryK || 0;
     $('#c-dmin').value = cfg.delayMinSec;
     $('#c-dmax').value = cfg.delayMaxSec;
 
@@ -637,6 +672,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       cfg.excludeKw = $('#c-exc').value.trim();
       cfg.excludeCompany = $('#c-comp').value.trim();
       cfg.minSalaryK = parseInt($('#c-sal').value, 10) || 0;
+      cfg.maxSalaryK = parseInt($('#c-sal-max').value, 10) || 0;
       cfg.delayMinSec = Math.max(2, parseInt($('#c-dmin').value, 10) || 3);
       cfg.delayMaxSec = Math.max(cfg.delayMinSec, parseInt($('#c-dmax').value, 10) || 6);
       cfg.aiFilterEnable = $('#bh-quick-ai').checked;
@@ -840,9 +876,14 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       if (compExc.some(function(k) { return company.toLowerCase().indexOf(k) !== -1; })) {
         return '公司排除';
       }
-      if (cfg.minSalaryK > 0) {
-        var minK = parseMinSalaryK(salary);
-        if (minK > 0 && minK < cfg.minSalaryK) return '薪资低于' + cfg.minSalaryK + 'K';
+      if (cfg.minSalaryK > 0 || cfg.maxSalaryK > 0) {
+        var salRange = parseSalaryRangeK(salary);
+        if (cfg.minSalaryK > 0 && salRange.minK > 0 && salRange.minK < cfg.minSalaryK) {
+          return '薪资低于' + cfg.minSalaryK + 'K';
+        }
+        if (cfg.maxSalaryK > 0 && salRange.minK > 0 && salRange.minK > cfg.maxSalaryK) {
+          return '薪资' + salRange.minK + 'K高于上限' + cfg.maxSalaryK + 'K';
+        }
       }
       return null;
     }
@@ -1099,59 +1140,70 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         await sleepInterruptible(1500 + Math.floor(Math.random() * 1300));
         if (stopFlag) break;
 
-        // 2. 点击「立即沟通」并通过 BOSS 官方 /friend/add 接口 + DOM 双重校验真实发送结果
-        var beforeClickTs = Date.now();
-        chatBtn.click();
-        await sleepInterruptible(1800);
-        if (stopFlag) break;
+        // 2. 优先使用 BOSS 官方同源 /friend/add.json 接口直投（与旧版一致，稳定不误判），若无 securityId 则回退 DOM 点击
+        var verified = false;
+        var apiAttempt = await tryApiGreet(meta);
+        if (apiAttempt.attempted) {
+          if (apiAttempt.ok) {
+            verified = true;
+          } else {
+            var apiErr = apiAttempt.message || 'BOSS 限制操作';
+            if (/上限|频繁|异常|验证|登录|冻结/.test(apiErr)) {
+              setLog('⚠️ BOSS 接口提示限制已暂停：' + apiErr);
+              postIpc({ kind: 'boss:verification-required', message: 'BOSS 直聘提示：' + apiErr });
+              break;
+            }
+          }
+        }
 
-        // 优先检查 BOSS 官方 /wapi/zpgeek/friend/add.json 返回结果（最准确）
-        var apiFresh = lastGreetApiEvent && lastGreetApiEvent.ts >= beforeClickTs;
-        if (apiFresh && !lastGreetApiEvent.ok) {
-          var errMsg = lastGreetApiEvent.message || 'BOSS 限制操作';
-          setLog('⚠️ BOSS 返回拦截已暂停：' + errMsg);
-          if (/上限|频繁|异常|验证|登录/.test(errMsg)) {
-            postIpc({ kind: 'boss:verification-required', message: 'BOSS 直聘提示：' + errMsg });
+        if (!verified) {
+          var beforeClickTs = Date.now();
+          chatBtn.click();
+          await sleepInterruptible(2200);
+          if (stopFlag) break;
+
+          var apiFresh = lastGreetApiEvent && lastGreetApiEvent.ts >= beforeClickTs;
+          if (apiFresh && !lastGreetApiEvent.ok) {
+            var errMsg = lastGreetApiEvent.message || 'BOSS 限制操作';
+            setLog('⚠️ BOSS 返回拦截已暂停：' + errMsg);
+            if (/上限|频繁|异常|验证|登录/.test(errMsg)) {
+              postIpc({ kind: 'boss:verification-required', message: 'BOSS 直聘提示：' + errMsg });
+              break;
+            }
+            skipCount++;
+            markCard(nextCard, false, '跳过:' + errMsg.slice(0, 10));
+            updateStatPill();
+            await sleepInterruptible(2500);
+            continue;
+          }
+
+          var bodyDialogs = Array.from(document.querySelectorAll('.greet-boss-dialog,.dialog-wrap,.boss-popup__wrapper,.dialog-container,[role="dialog"]'))
+            .filter(function(el) { return el.offsetParent !== null; });
+          var dialogText = bodyDialogs.map(function(el) { return (el.textContent || '').trim(); }).join(' ');
+          if (/今日.*上限|沟通过多|操作过于频繁|明天再试|安全验证|账号异常|请先登录/.test(dialogText)) {
+            setLog('⚠️ BOSS 提示限制已自动暂停：' + dialogText.slice(0, 40));
+            postIpc({ kind: 'boss:verification-required', message: 'BOSS 直聘提示限制：' + dialogText.slice(0, 60) });
             break;
           }
-          skipCount++;
-          markCard(nextCard, false, '跳过:' + errMsg.slice(0, 10));
-          updateStatPill();
-          await sleepInterruptible(2500);
-          continue;
-        }
 
-        // 检查是否触发 BOSS 官方每日上限 / 频控 / 安全验证弹窗
-        var bodyDialogs = Array.from(document.querySelectorAll('.greet-boss-dialog,.dialog-wrap,.boss-popup__wrapper,.dialog-container,[role="dialog"]'))
-          .filter(function(el) { return el.offsetParent !== null; });
-        var dialogText = bodyDialogs.map(function(el) { return (el.textContent || '').trim(); }).join(' ');
-        if (/今日.*上限|沟通过多|操作过于频繁|明天再试|安全验证|账号异常|请先登录/.test(dialogText)) {
-          setLog('⚠️ BOSS 提示限制已自动暂停：' + dialogText.slice(0, 40));
-          postIpc({ kind: 'boss:verification-required', message: 'BOSS 直聘提示限制：' + dialogText.slice(0, 60) });
-          break;
-        }
-
-        var verified = (apiFresh && lastGreetApiEvent.ok);
-        // 成功信号 1：弹出打招呼成功框（自动点“留在此页”关闭，防止遮挡后续点击）
-        if (/已向|打招呼|留在此页|继续浏览|沟通成功/.test(dialogText)) {
-          verified = true;
-          var closeTarget = document.querySelector('.greet-boss-dialog .cancel-btn,.dialog-wrap .btn-outline,.greet-boss-dialog .close,.dialog-wrap .icon-close');
-          if (closeTarget) closeTarget.click();
-        }
-        // 成功信号 2：按钮文案已真实变为「继续沟通」
-        var afterBtn = document.querySelector('.job-detail-box .op-btn-chat,.job-detail-header .btn-startchat,a.op-btn-chat');
-        var afterTxt = ((afterBtn && afterBtn.textContent) || '').trim();
-        if (/继续沟通/.test(afterTxt)) {
-          verified = true;
+          if (apiFresh && lastGreetApiEvent.ok) verified = true;
+          if (/已向|打招呼|留在此页|继续浏览|沟通成功/.test(dialogText)) {
+            verified = true;
+            var closeTarget = document.querySelector('.greet-boss-dialog .cancel-btn,.dialog-wrap .btn-outline,.greet-boss-dialog .close,.dialog-wrap .icon-close');
+            if (closeTarget) closeTarget.click();
+          }
+          var afterBtn = document.querySelector('.job-detail-box .op-btn-chat,.job-detail-header .btn-startchat,a.op-btn-chat');
+          var afterTxt = ((afterBtn && afterBtn.textContent) || '').trim();
+          if (/继续沟通/.test(afterTxt)) verified = true;
         }
 
         if (!verified) {
           var anyClose = document.querySelector('.dialog-wrap .icon-close,.boss-popup__close,.greet-boss-dialog .cancel-btn');
           if (anyClose && anyClose.offsetParent !== null) anyClose.click();
           skipCount++;
-          markCard(nextCard, false, '未发出(已拦截)');
+          markCard(nextCard, false, '未发出');
           updateStatPill();
-          setLog('⚠️ 未确认发出，已跳过并减速防风控：' + realTitle);
+          setLog('⚠️ 未确认发出，已跳过并减速：' + realTitle);
           await sleepInterruptible(3000);
           continue;
         }

@@ -287,9 +287,10 @@ pub fn run_desktop_app() -> Result<()> {
     let nav_proxy = proxy.clone();
     let popup_proxy = proxy.clone();
 
-    // Proxy policy driven by saved AppSettings (default Split: job platforms direct, AI via system proxy)
+    // Domestic recruitment platforms ALWAYS connect directly (--no-proxy-server) so delivery never hits a proxy.
+    // Overseas platforms (LinkedIn) and background AI/GitHub APIs follow the Windows system proxy.
     let system_proxy = detect_system_proxy();
-    let browser_args = build_webview_browser_args_for_mode(app_settings.proxy_mode, system_proxy.as_ref());
+    let browser_args = build_webview_browser_args_for_mode(ProxyMode::Direct, None);
     let overseas_browser_args = build_webview_browser_args_for_mode(ProxyMode::SystemProxy, system_proxy.as_ref());
     logger.log(
         "proxy-policy",
