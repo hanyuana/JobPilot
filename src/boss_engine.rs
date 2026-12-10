@@ -547,6 +547,27 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     var nextPktId = 1;
     var pendingAcks = new Map();
     var textEnc = new TextEncoder();
+    // MQTT CONNECT negotiates keepalive=25s; without PINGREQ the broker drops an idle
+    // channel before the next greeting (default pacing 15~28s). Ping every 20s to stay alive.
+    var pingTimer = null;
+    var PING_INTERVAL_MS = 20000;
+
+    function stopPing() {
+      if (pingTimer) {
+        clearInterval(pingTimer);
+        pingTimer = null;
+      }
+    }
+
+    function startPing() {
+      stopPing();
+      pingTimer = setInterval(function() {
+        if (!ws || ws.readyState !== 1) return;
+        try {
+          ws.send(new Uint8Array([0xc0, 0x00]));
+        } catch (_) {}
+      }, PING_INTERVAL_MS);
+    }
 
     function encodeVarintBig(n) {
       var v = BigInt(n);
@@ -648,6 +669,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
               if (u8.length >= 4 && u8[3] === 0) {
                 ws = sock;
                 connected = true;
+                startPing();
                 resolve(true);
               } else {
                 reject(new Error('BOSS 聊天鉴权被拒绝(' + (u8[3] || -1) + ')'));
@@ -663,12 +685,15 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           };
           sock.onerror = function() {
             clearTimeout(timer);
+            stopPing();
             connected = false;
             reject(new Error('BOSS 聊天 WebSocket 连接错误'));
           };
           sock.onclose = function() {
+            stopPing();
             connected = false;
             ws = null;
+            pendingAcks.clear();
           };
         });
       })();
@@ -718,6 +743,12 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         var pktId = nextPktId;
         nextPktId = (nextPktId % 65000) + 1;
         var frame = buildMqttPublish('chat', payload, pktId);
+        // Channel may have dropped between resolving the boss uid and publishing.
+        if (!ws || ws.readyState !== 1) {
+          connected = false;
+          ws = null;
+          await ensureConnected();
+        }
         return await new Promise(function(resolve) {
           var t = setTimeout(function() {
             pendingAcks.delete(pktId);
