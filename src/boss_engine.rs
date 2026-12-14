@@ -867,30 +867,34 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     var existing = document.getElementById('bh-native-root');
     if (!isBossJobListPage()) {
       if (existing) existing.style.display = 'none';
-      document.body.style.paddingTop = '';
+      document.body.style.paddingBottom = '';
       return;
     }
     if (existing) {
       existing.style.display = '';
-      document.body.style.paddingTop = '62px';
+      document.body.style.paddingBottom = '64px';
       return;
     }
 
     var style = document.createElement('style');
     style.id = 'bh-native-style';
     style.textContent = [
-      '#bh-native-root{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","Microsoft YaHei",sans-serif;position:fixed;top:6px;left:50%;transform:translateX(-50%);width:min(1184px,calc(100vw - 24px));z-index:2147483640;}',
-      '.bh-bar{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:9px 14px;border-radius:12px;background:rgba(255,255,255,0.96);backdrop-filter:blur(18px);border:0.5px solid rgba(0,0,0,0.12);box-shadow:0 6px 24px rgba(15,23,42,0.12);}',
-      '.bh-brand{font-weight:700;font-size:14px;color:#0f172a;display:inline-flex;align-items:center;gap:6px;margin-right:4px;}',
+      '#bh-native-root{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","Microsoft YaHei",sans-serif;position:fixed;bottom:12px;left:50%;transform:translateX(-50%);width:min(1184px,calc(100vw - 24px));z-index:2147483640;display:flex;flex-direction:column-reverse;gap:8px;}',
+      '#bh-native-root.collapsed{width:auto;left:auto;right:18px;bottom:16px;transform:none;}',
+      '#bh-native-root.collapsed .bh-bar > *:not(.bh-brand):not(#bh-min-btn):not(#bh-stat-pill){display:none!important;}',
+      '#bh-native-root.collapsed .bh-drawer{display:none!important;}',
+      '.bh-bar{display:flex;align-items:center;flex-wrap:wrap;gap:7px 9px;padding:7px 12px;border-radius:14px;background:rgba(255,255,255,0.95);backdrop-filter:blur(20px);border:0.5px solid rgba(0,0,0,0.12);box-shadow:0 8px 28px rgba(15,23,42,0.16);}',
+      '.bh-brand{font-weight:700;font-size:13.5px;color:#0f172a;display:inline-flex;align-items:center;gap:6px;margin-right:2px;cursor:grab;user-select:none;}',
+      '.bh-brand:active{cursor:grabbing;}',
       '.bh-dot{width:8px;height:8px;border-radius:50%;background:#00bebd;display:inline-block;}',
-      '.bh-btn{cursor:pointer;border:0.5px solid rgba(0,0,0,0.12);border-radius:8px;padding:6px 12px;font-size:12.5px;font-weight:500;background:#fff;color:#1d1d1f;transition:all 150ms ease;}',
+      '.bh-btn{cursor:pointer;border:0.5px solid rgba(0,0,0,0.12);border-radius:8px;padding:5px 10px;font-size:12px;font-weight:500;background:#fff;color:#1d1d1f;transition:all 150ms ease;white-space:nowrap;}',
       '.bh-btn:hover{border-color:#00bebd;color:#008f8f;}',
       '.bh-btn.primary{background:#00bebd;border-color:#00bebd;color:#fff;font-weight:600;}',
       '.bh-btn.primary:hover{background:#00a6a6;color:#fff;}',
       '.bh-btn.danger{background:#ef4444;border-color:#ef4444;color:#fff;font-weight:600;}',
-      '.bh-stat{font-size:12px;color:#515154;background:#f5f5f7;padding:4px 10px;border-radius:999px;}',
-      '.bh-log{margin-left:auto;font-size:12px;color:#6e6e73;max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
-      '.bh-drawer{display:none;margin-top:8px;border-radius:12px;background:rgba(255,255,255,0.96);border:0.5px solid rgba(0,0,0,0.09);box-shadow:0 10px 28px rgba(15,23,42,0.1);overflow:hidden;}',
+      '.bh-stat{font-size:11.5px;color:#515154;background:#f5f5f7;padding:3px 9px;border-radius:999px;white-space:nowrap;}',
+      '.bh-log{margin-left:auto;font-size:11.5px;color:#6e6e73;max-width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '.bh-drawer{display:none;border-radius:14px;background:rgba(255,255,255,0.97);backdrop-filter:blur(18px);border:0.5px solid rgba(0,0,0,0.1);box-shadow:0 12px 32px rgba(15,23,42,0.16);overflow:hidden;}',
       '.bh-drawer.open{display:block;}',
       '.bh-tabs{display:flex;gap:4px;padding:8px 12px;background:#f5f5f7;border-bottom:1px solid rgba(0,0,0,0.06);}',
       '.bh-tab{cursor:pointer;border:none;background:transparent;padding:5px 12px;border-radius:7px;font-size:12.5px;font-weight:500;color:#515154;}',
@@ -915,18 +919,19 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     root.id = 'bh-native-root';
     root.innerHTML =
       '<div class="bh-bar">' +
-        '<span class="bh-brand"><span class="bh-dot"></span>JobPilot</span>' +
+        '<span class="bh-brand" id="bh-drag-handle" title="按住此处可自由拖拽位置"><span class="bh-dot"></span>JobPilot</span>' +
         '<button type="button" id="bh-run-btn" class="bh-btn primary">▶ 开始自动投递</button>' +
-        '<input type="text" id="bh-quick-inc" class="bh-inp" style="width:140px;padding:5px 8px;" placeholder="目标词: 如 前端开发" title="智能模糊匹配岗位关键词">' +
-        '<input type="text" id="bh-quick-city" class="bh-inp" style="width:88px;padding:5px 8px;" placeholder="城市: 北京" title="强制限制工作城市/地区（多个用逗号分隔，如 北京,上海；留空不限）">' +
+        '<input type="text" id="bh-quick-inc" class="bh-inp" style="width:120px;padding:4px 7px;" placeholder="目标词: 前端" title="智能模糊匹配岗位关键词">' +
+        '<input type="text" id="bh-quick-city" class="bh-inp" style="width:76px;padding:4px 7px;" placeholder="城市: 北京" title="强制限制工作城市/地区（多个用逗号分隔，如 北京,上海；留空不限）">' +
         '<label class="bh-chk" title="启用全局 AI 打分筛选（在顶部「🤖 AI / 高德」中心配置模型）"><input type="checkbox" id="bh-quick-ai"> AI筛选</label>' +
-        '<label class="bh-chk" title="投递后由 AI 结合 JD 与主简历生成专属破冰招呼语，保存到台账并可在沟通页一键发送"><input type="checkbox" id="bh-quick-greet"> AI招呼语</label>' +
-        '<label class="bh-chk" title="启用高德地图通勤筛选（在顶部「🤖 AI / 高德」中心配置居住地与Key）"><input type="checkbox" id="bh-quick-amap"> 高德通勤</label>' +
+        '<label class="bh-chk" title="投递后由 AI 结合 JD 与主简历生成专属破冰招呼语，自动发送并保存到台账"><input type="checkbox" id="bh-quick-greet"> AI招呼语</label>' +
+        '<label class="bh-chk" title="启用高德地图通勤筛选（在顶部「🤖 AI / 高德」中心配置居住地与Key）"><input type="checkbox" id="bh-quick-amap"> 通勤</label>' +
         '<button type="button" id="bh-greet-btn" class="bh-btn">💬 招呼语(0)</button>' +
-        '<button type="button" id="bh-pdf-btn" class="bh-btn">📄 定制当前岗 PDF</button>' +
-        '<button type="button" id="bh-cfg-btn" class="bh-btn">⚙ 筛选规则</button>' +
+        '<button type="button" id="bh-pdf-btn" class="bh-btn">📄 定制PDF</button>' +
+        '<button type="button" id="bh-cfg-btn" class="bh-btn">⚙ 规则</button>' +
         '<span class="bh-stat" id="bh-stat-pill">今日已投 0/80</span>' +
         '<span class="bh-log" id="bh-log-line">极速原生引擎就绪</span>' +
+        '<button type="button" id="bh-min-btn" class="bh-btn" style="padding:3px 8px;" title="收起/展开悬浮栏">－</button>' +
       '</div>' +
       '<div class="bh-drawer" id="bh-greet-drawer">' +
         '<div style="padding:12px 16px;max-height:280px;overflow-y:auto;">' +
@@ -962,10 +967,44 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         '</div>' +
       '</div>';
 
-    document.body.style.paddingTop = '62px';
+    document.body.style.paddingTop = '';
+    document.body.style.paddingBottom = '64px';
     document.body.appendChild(root);
 
     var $ = function(sel) { return root.querySelector(sel); };
+    var minBtn = $('#bh-min-btn');
+    var dragHandle = $('#bh-drag-handle');
+    var COLLAPSE_KEY = '__BH_BAR_COLLAPSED__';
+    function applyCollapsed(col) {
+      root.classList.toggle('collapsed', col);
+      minBtn.textContent = col ? '＋ 展开' : '－';
+      localStorage.setItem(COLLAPSE_KEY, col ? '1' : '0');
+    }
+    applyCollapsed(localStorage.getItem(COLLAPSE_KEY) === '1');
+    minBtn.onclick = function() { applyCollapsed(!root.classList.contains('collapsed')); };
+
+    // 支持按住 JobPilot 自由拖拽悬浮栏位置
+    var dragging = false, dragOffX = 0, dragOffY = 0;
+    dragHandle.addEventListener('mousedown', function(e) {
+      dragging = true;
+      var rect = root.getBoundingClientRect();
+      root.style.transform = 'none';
+      root.style.bottom = 'auto';
+      root.style.right = 'auto';
+      root.style.left = rect.left + 'px';
+      root.style.top = rect.top + 'px';
+      dragOffX = e.clientX - rect.left;
+      dragOffY = e.clientY - rect.top;
+      e.preventDefault();
+    });
+    document.addEventListener('mousemove', function(e) {
+      if (!dragging) return;
+      var nx = Math.max(8, Math.min(window.innerWidth - 120, e.clientX - dragOffX));
+      var ny = Math.max(8, Math.min(window.innerHeight - 48, e.clientY - dragOffY));
+      root.style.left = nx + 'px';
+      root.style.top = ny + 'px';
+    });
+    document.addEventListener('mouseup', function() { dragging = false; });
     var runBtn = $('#bh-run-btn');
     var pdfBtn = $('#bh-pdf-btn');
     var cfgBtn = $('#bh-cfg-btn');
