@@ -21,7 +21,7 @@ use crate::ai_proxy::{
     auto_rewrite_resume_from_jd_stats, diagnose_ai_models, discover_local_magpie,
     execute_ai_quick_assist, execute_ai_resume_chat, execute_streaming_ai_fetch,
     generate_interview_prep, generate_tailored_resume_html, optimize_resume_from_jd_stats,
-    AiQuickAssistRequest, AiTailorResumeRequest,
+    render_plain_resume_to_a4_html, AiQuickAssistRequest, AiTailorResumeRequest,
 };
 use crate::amap::{AmapCommuteRequest, AmapService};
 use crate::app_settings::{AppSettings, DeliveryLedger, ProxyMode, ScheduleConfig};
@@ -1900,6 +1900,31 @@ pub fn run_desktop_app() -> Result<()> {
                             };
                             let t_json = serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".to_string());
                             let js = format!("window.__BH_AIC_OPT_RESULT__ && window.__BH_AIC_OPT_RESULT__({ok}, {t_json});");
+                            let _ = proxy_clone.send_event(UserEvent::EvaluatePlatformJs(PlatformTab::AiCenter, js));
+                        });
+                    }
+                    AiCenterIpcMessage::ExportDirectPdf { base_resume } => {
+                        let proxy_clone = proxy.clone();
+                        thread::spawn(move || {
+                            let (ok, msg) = match render_plain_resume_to_a4_html(&base_resume) {
+                                Ok((html, default_file_name)) => {
+                                    let res = handle_save_pdf_with_picker(
+                                        PdfSaveRequest { html, file_name: Some(default_file_name) },
+                                        show_save_pdf_dialog,
+                                        render_html_to_pdf_file,
+                                    );
+                                    if res.success {
+                                        (true, format!("✅ 已按当前主简历原样导出 A4 PDF：\n{}", res.file_path.unwrap_or_default()))
+                                    } else if res.canceled == Some(true) {
+                                        (true, "已取消保存 PDF".to_string())
+                                    } else {
+                                        (false, res.error.unwrap_or_else(|| "生成 PDF 失败".to_string()))
+                                    }
+                                }
+                                Err(err) => (false, err),
+                            };
+                            let m_json = serde_json::to_string(&msg).unwrap_or_else(|_| "\"\"".to_string());
+                            let js = format!("window.__BH_AIC_OPT_RESULT__ && window.__BH_AIC_OPT_RESULT__({ok}, {m_json});");
                             let _ = proxy_clone.send_event(UserEvent::EvaluatePlatformJs(PlatformTab::AiCenter, js));
                         });
                     }

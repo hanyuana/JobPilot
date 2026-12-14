@@ -132,6 +132,7 @@ pub fn render_html_to_pdf_file(html: &str, output_pdf_path: &Path) -> Result<()>
     let ts = Utc::now().timestamp_nanos_opt().unwrap_or(0);
     let prepared_html = prepare_printable_html(html);
     let temp_html_path = std::env::temp_dir().join(format!("boss_helper_resume_{ts}.html"));
+    let temp_pdf_path = std::env::temp_dir().join(format!("boss_helper_resume_{ts}.pdf"));
     let temp_profile_dir = std::env::temp_dir().join(format!("boss_helper_pdf_profile_{ts}"));
     fs::write(&temp_html_path, prepared_html.as_bytes())?;
 
@@ -151,7 +152,7 @@ pub fn render_html_to_pdf_file(html: &str, output_pdf_path: &Path) -> Result<()>
         .arg("--no-pdf-header-footer")
         .arg("--print-to-pdf-no-header")
         .arg(format!("--user-data-dir={}", temp_profile_dir.display()))
-        .arg(format!("--print-to-pdf={}", output_pdf_path.display()))
+        .arg(format!("--print-to-pdf={}", temp_pdf_path.display()))
         .arg(&file_url);
 
     #[cfg(windows)]
@@ -166,11 +167,34 @@ pub fn render_html_to_pdf_file(html: &str, output_pdf_path: &Path) -> Result<()>
     let _ = fs::remove_file(&temp_html_path);
     let _ = fs::remove_dir_all(&temp_profile_dir);
 
-    match status {
-        Ok(st) if st.success() && output_pdf_path.exists() => Ok(()),
-        Ok(st) => Err(anyhow!("PDF 渲染进程退出码异常: {st}")),
-        Err(err) => Err(anyhow!("无法启动 PDF 渲染进程: {err}")),
+    let render_ok = match status {
+        Ok(st) if st.success() && temp_pdf_path.exists() => {
+            fs::metadata(&temp_pdf_path).map(|m| m.len() > 200).unwrap_or(false)
+        }
+        Ok(st) => {
+            let _ = fs::remove_file(&temp_pdf_path);
+            return Err(anyhow!("PDF 渲染进程退出码异常: {st}"));
+        }
+        Err(err) => {
+            let _ = fs::remove_file(&temp_pdf_path);
+            return Err(anyhow!("无法启动 PDF 渲染进程: {err}"));
+        }
+    };
+
+    if !render_ok {
+        let _ = fs::remove_file(&temp_pdf_path);
+        return Err(anyhow!("浏览器未能生成有效的 PDF 文件"));
     }
+
+    // 先写临时文件再覆盖目标文件：若旧 PDF 正被阅读器打开锁定，立即明确报错，绝不静默保留旧文件
+    let copy_res = fs::copy(&temp_pdf_path, output_pdf_path);
+    let _ = fs::remove_file(&temp_pdf_path);
+    copy_res.map_err(|err| {
+        anyhow!(
+            "写入目标 PDF 失败（请确认该 PDF 未被 Edge/WPS 等阅读器打开占用，或另存为新文件名）: {err}"
+        )
+    })?;
+    Ok(())
 }
 
 /// Handles a `resume:save-pdf` request using the provided file-picker callback.

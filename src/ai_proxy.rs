@@ -1089,6 +1089,166 @@ pub fn discover_local_magpie(http_client: &BackgroundHttpClient) -> MagpieDiscov
     }
 }
 
+fn html_escape_inline(s: &str) -> String {
+    let escaped = s
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    // Convert **bold** markdown segments to <strong>
+    let mut out = String::with_capacity(escaped.len() + 16);
+    let mut rest = escaped.as_str();
+    let mut in_bold = false;
+    while let Some(idx) = rest.find("**") {
+        out.push_str(&rest[..idx]);
+        out.push_str(if in_bold { "</strong>" } else { "<strong>" });
+        in_bold = !in_bold;
+        rest = &rest[idx + 2..];
+    }
+    out.push_str(rest);
+    if in_bold {
+        out.push_str("</strong>");
+    }
+    out
+}
+
+/// Directly renders the user's current master resume text (plain text or Markdown) into a
+/// clean, modern A4 HTML resume without calling AI to rewrite or alter any content.
+pub fn render_plain_resume_to_a4_html(resume_text: &str) -> Result<(String, String), String> {
+    let cleaned = resume_text.trim();
+    if cleaned.chars().count() < 15 {
+        return Err("主简历内容过短，请先粘贴或回填简历内容后再导出 PDF".to_string());
+    }
+
+    let mut body = String::with_capacity(cleaned.len() * 2 + 512);
+    let mut in_list = false;
+    let mut seen_header = false;
+
+    for raw_line in cleaned.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            if in_list {
+                body.push_str("</ul>\n");
+                in_list = false;
+            }
+            continue;
+        }
+        if line == "---" || line == "***" || line == "===" {
+            if in_list {
+                body.push_str("</ul>\n");
+                in_list = false;
+            }
+            body.push_str("<hr class=\"divider\"/>\n");
+            continue;
+        }
+
+        let is_section = line.starts_with("## ")
+            || line.starts_with("### ")
+            || (line.starts_with('【') && line.ends_with('】') && line.chars().count() <= 24);
+        let is_h1 = line.starts_with("# ") && !line.starts_with("## ");
+
+        if is_h1 {
+            if in_list {
+                body.push_str("</ul>\n");
+                in_list = false;
+            }
+            let title = line.trim_start_matches('#').trim();
+            body.push_str(&format!("<h1 class=\"name\">{}</h1>\n", html_escape_inline(title)));
+            seen_header = true;
+            continue;
+        }
+
+        if is_section {
+            if in_list {
+                body.push_str("</ul>\n");
+                in_list = false;
+            }
+            let title = line
+                .trim_start_matches('#')
+                .trim()
+                .trim_start_matches('【')
+                .trim_end_matches('】')
+                .trim();
+            body.push_str(&format!("<h2 class=\"sec\">{}</h2>\n", html_escape_inline(title)));
+            seen_header = true;
+            continue;
+        }
+
+        if let Some(item) = line
+            .strip_prefix("- ")
+            .or_else(|| line.strip_prefix("* "))
+            .or_else(|| line.strip_prefix("• "))
+            .or_else(|| line.strip_prefix("· "))
+        {
+            if !in_list {
+                body.push_str("<ul class=\"bullets\">\n");
+                in_list = true;
+            }
+            body.push_str(&format!("<li>{}</li>\n", html_escape_inline(item.trim())));
+            seen_header = true;
+            continue;
+        }
+
+        if in_list {
+            body.push_str("</ul>\n");
+            in_list = false;
+        }
+
+        if !seen_header && line.chars().count() <= 20 && !line.contains('|') && !line.contains('：') {
+            body.push_str(&format!("<h1 class=\"name\">{}</h1>\n", html_escape_inline(line)));
+            seen_header = true;
+        } else if line.contains('|') && line.chars().count() <= 90 {
+            body.push_str(&format!("<div class=\"meta-row\">{}</div>\n", html_escape_inline(line)));
+            seen_header = true;
+        } else {
+            body.push_str(&format!("<p class=\"para\">{}</p>\n", html_escape_inline(line)));
+            seen_header = true;
+        }
+    }
+    if in_list {
+        body.push_str("</ul>\n");
+    }
+
+    let html = format!(
+        r#"<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<style>
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  body {{
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    color: #1f2937; background: #ffffff; font-size: 13px; line-height: 1.65;
+  }}
+  .page {{ max-width: 780px; margin: 0 auto; }}
+  h1.name {{
+    font-size: 23px; font-weight: 700; color: #0f172a; letter-spacing: 0.5px;
+    margin-bottom: 6px; padding-bottom: 6px; border-bottom: 2px solid #00bebd;
+  }}
+  .meta-row {{
+    font-size: 12.5px; color: #334155; font-weight: 600;
+    margin: 6px 0 4px;
+  }}
+  h2.sec {{
+    font-size: 15px; font-weight: 700; color: #0f766e;
+    margin: 14px 0 6px; padding: 3px 0 4px 9px;
+    border-left: 3.5px solid #00bebd; border-bottom: 1px solid #e2e8f0;
+  }}
+  p.para {{ margin: 4px 0; color: #1f2937; white-space: pre-wrap; }}
+  ul.bullets {{ margin: 4px 0 6px 18px; }}
+  ul.bullets li {{ margin: 3px 0; color: #1f2937; }}
+  hr.divider {{ border: none; border-top: 1px solid #e5e7eb; margin: 10px 0; }}
+  strong {{ color: #0f172a; font-weight: 600; }}
+</style>
+</head>
+<body><div class="page">{body}</div></body>
+</html>"#
+    );
+
+    let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
+    let default_file_name = format!("我的简历_{stamp}.pdf");
+    Ok((html, default_file_name))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

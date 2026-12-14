@@ -35,6 +35,10 @@ pub enum AiCenterIpcMessage {
         #[serde(rename = "baseResume", default)]
         base_resume: String,
     },
+    ExportDirectPdf {
+        #[serde(rename = "baseResume", default)]
+        base_resume: String,
+    },
     ExportOptimizedPdf {
         #[serde(rename = "baseResume", default)]
         base_resume: String,
@@ -247,7 +251,8 @@ pub const AI_CENTER_HTML: &str = r#"<!DOCTYPE html>
       <button class="btn btn-purple" id="btn-ai-rewrite">🪄 AI 自动修改并更新主简历</button>
       <button class="btn btn-ghost" id="btn-undo-resume" style="display:none;">↩️ 撤销恢复上一版</button>
       <button class="btn btn-ghost" id="btn-ai-opt">✨ AI 诊断建议</button>
-      <button class="btn btn-primary" id="btn-ai-opt-pdf">📄 生成优化版 A4 PDF 简历</button>
+      <button class="btn btn-primary" id="btn-direct-pdf" title="100% 按上方主简历文本框最新内容直接排版导出 A4 PDF（不做二次改写）">📄 导出当前主简历 PDF</button>
+      <button class="btn btn-ghost" id="btn-ai-opt-pdf" title="由 AI 结合已投递高频 JD 重新改写后再导出 PDF">✨ AI 按高频JD定制 PDF</button>
       <button class="btn btn-ghost" id="btn-copy-ai" style="display:none;">📋 复制建议</button>
       <span class="hint" id="resume-status"></span>
     </div>
@@ -416,10 +421,18 @@ pub const AI_CENTER_HTML: &str = r#"<!DOCTYPE html>
     document.getElementById('resume-status').textContent = '⏳ AI 正在汇总高频招聘要求并诊断简历...';
     post({ action: 'optimize_resume', baseResume: resume });
   };
+  document.getElementById('btn-direct-pdf').onclick = function() {
+    var resume = (document.getElementById('master-resume').value || '').trim();
+    if (resume.length < 15) { document.getElementById('resume-status').textContent = '请先导入、回填或粘贴简历内容后再导出 PDF'; return; }
+    post({ action: 'save_base_resume', text: resume });
+    document.getElementById('resume-status').textContent = '⏳ 正在将当前主简历最新内容直接排版为 A4 PDF...';
+    post({ action: 'export_direct_pdf', baseResume: resume });
+  };
   document.getElementById('btn-ai-opt-pdf').onclick = function() {
     var resume = (document.getElementById('master-resume').value || '').trim();
     if (resume.length < 20) { document.getElementById('resume-status').textContent = '请先导入或粘贴简历（至少 20 字）'; return; }
-    document.getElementById('resume-status').textContent = '⏳ AI 正在按高频要求生成优化版 A4 PDF...';
+    post({ action: 'save_base_resume', text: resume });
+    document.getElementById('resume-status').textContent = '⏳ AI 正在按高频要求重写并生成优化版 A4 PDF...';
     post({ action: 'export_optimized_pdf', baseResume: resume });
   };
   document.getElementById('btn-copy-ai').onclick = function() {
@@ -513,7 +526,7 @@ pub const AI_CENTER_HTML: &str = r#"<!DOCTYPE html>
       applyB.onclick = function() {
         document.getElementById('master-resume').value = text;
         post({ action: 'save_base_resume', text: text });
-        document.getElementById('resume-status').textContent = '✅ 已将 AI 精修内容写入主简历，可直接点「生成高频优化版 A4 PDF」';
+        document.getElementById('resume-status').textContent = '✅ 已写入最新主简历并保存！直接点「📄 导出当前主简历 PDF」即可原样导出';
         applyB.textContent = '已写入 ✓';
       };
       bar.appendChild(copyB);
