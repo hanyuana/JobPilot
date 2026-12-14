@@ -69,14 +69,23 @@ impl PdfSaveResult {
 
 /// Normalizes the default PDF filename, falling back to `"定制简历.pdf"`.
 pub fn normalize_pdf_filename(file_name: Option<&str>) -> String {
-    let raw = file_name
+    let raw: String = file_name
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or("定制简历.pdf");
-    if raw.to_ascii_lowercase().ends_with(".pdf") {
-        raw.to_string()
+        .unwrap_or("定制简历.pdf")
+        .chars()
+        .filter(|c| !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\r' | '\n' | '\t'))
+        .take(96)
+        .collect();
+    let cleaned = if raw.trim().is_empty() {
+        "定制简历.pdf".to_string()
     } else {
-        format!("{raw}.pdf")
+        raw.trim().to_string()
+    };
+    if cleaned.to_ascii_lowercase().ends_with(".pdf") {
+        cleaned
+    } else {
+        format!("{cleaned}.pdf")
     }
 }
 
@@ -162,18 +171,20 @@ pub fn render_html_to_pdf_file(html: &str, output_pdf_path: &Path) -> Result<()>
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
-    let status = cmd.status();
+    let output = cmd.output();
 
     let _ = fs::remove_file(&temp_html_path);
     let _ = fs::remove_dir_all(&temp_profile_dir);
 
-    let render_ok = match status {
-        Ok(st) if st.success() && temp_pdf_path.exists() => {
+    let render_ok = match output {
+        Ok(out) if out.status.success() && temp_pdf_path.exists() => {
             fs::metadata(&temp_pdf_path).map(|m| m.len() > 200).unwrap_or(false)
         }
-        Ok(st) => {
+        Ok(out) => {
             let _ = fs::remove_file(&temp_pdf_path);
-            return Err(anyhow!("PDF 渲染进程退出码异常: {st}"));
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let hint: String = stderr.trim().chars().take(180).collect();
+            return Err(anyhow!("PDF 渲染进程退出码异常 ({}): {}", out.status, hint));
         }
         Err(err) => {
             let _ = fs::remove_file(&temp_pdf_path);
@@ -186,15 +197,33 @@ pub fn render_html_to_pdf_file(html: &str, output_pdf_path: &Path) -> Result<()>
         return Err(anyhow!("浏览器未能生成有效的 PDF 文件"));
     }
 
-    // 先写临时文件再覆盖目标文件：若旧 PDF 正被阅读器打开锁定，立即明确报错，绝不静默保留旧文件
+    // 先写临时文件再覆盖目标文件：若旧 PDF 正被阅读器打开锁定，自动在同目录另存带时间戳副本，绝不白等
     let copy_res = fs::copy(&temp_pdf_path, output_pdf_path);
-    let _ = fs::remove_file(&temp_pdf_path);
-    copy_res.map_err(|err| {
-        anyhow!(
-            "写入目标 PDF 失败（请确认该 PDF 未被 Edge/WPS 等阅读器打开占用，或另存为新文件名）: {err}"
-        )
-    })?;
-    Ok(())
+    match copy_res {
+        Ok(_) => {
+            let _ = fs::remove_file(&temp_pdf_path);
+            Ok(())
+        }
+        Err(err) => {
+            let stem = output_pdf_path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("定制简历");
+            let suffix = chrono::Local::now().format("%H%M%S");
+            let fallback = output_pdf_path.with_file_name(format!("{stem}_{suffix}.pdf"));
+            if fs::copy(&temp_pdf_path, &fallback).is_ok() {
+                let _ = fs::remove_file(&temp_pdf_path);
+                return Err(anyhow!(
+                    "原文件正被阅读器打开占用无法覆盖，已自动为您另存为新文件：{}",
+                    fallback.display()
+                ));
+            }
+            let _ = fs::remove_file(&temp_pdf_path);
+            Err(anyhow!(
+                "写入目标 PDF 失败（请确认该 PDF 未被 Edge/WPS 等阅读器打开占用，或另存为新文件名）: {err}"
+            ))
+        }
+    }
 }
 
 /// Handles a `resume:save-pdf` request using the provided file-picker callback.

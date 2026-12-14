@@ -694,10 +694,25 @@ pub fn generate_tailored_resume_html(
         doc.target_position = req.job_title.clone();
     }
     let html = render_tailored_resume_html(&doc);
+    let clean_part = |s: &str| -> String {
+        s.chars()
+            .map(|c| {
+                if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\r' | '\n' | '\t') {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .take(24)
+            .collect::<String>()
+            .trim_matches('_')
+            .to_string()
+    };
+    let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
     let safe_name = format!(
-        "定制简历_{}_{}.pdf",
-        doc.target_company.replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_"),
-        doc.target_position.replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_")
+        "定制简历_{}_{}_{stamp}.pdf",
+        clean_part(&doc.target_company),
+        clean_part(&doc.target_position)
     );
     Ok((html, safe_name))
 }
