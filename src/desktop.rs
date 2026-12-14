@@ -74,6 +74,7 @@ pub enum UserEvent {
     EvaluateDetailJs(String),
     /// Switch to (and lazily create) a platform tab while keeping other tabs alive in background
     SwitchTab(PlatformTab),
+    NavigatePlatformUrl(PlatformTab, String),
     /// Evaluate `boss.js` in the Boss WebView when a Boss直聘 page finishes DOM init
     InjectBossJs,
     /// Navigate main WebView to a URL
@@ -959,6 +960,11 @@ pub fn run_desktop_app() -> Result<()> {
                         let _ = proxy.send_event(UserEvent::AiCenterAction(AiCenterIpcMessage::Refresh));
                     } else {
                         let _ = proxy.send_event(UserEvent::BroadcastRuntimeConfig);
+                    }
+                }
+                UserEvent::NavigatePlatformUrl(target_tab, target_url) => {
+                    if let Some(wv) = platform_webviews.get(&target_tab) {
+                        let _ = wv.load_url(&target_url);
                     }
                 }
                 UserEvent::InjectBossJs => {
@@ -1927,6 +1933,45 @@ pub fn run_desktop_app() -> Result<()> {
                             let js = format!("window.__BH_AIC_OPT_RESULT__ && window.__BH_AIC_OPT_RESULT__({ok}, {m_json});");
                             let _ = proxy_clone.send_event(UserEvent::EvaluatePlatformJs(PlatformTab::AiCenter, js));
                         });
+                    }
+                    AiCenterIpcMessage::PrepareSyncResumePdf { base_resume } => {
+                        let proxy_clone = proxy.clone();
+                        thread::spawn(move || {
+                            let (ok, msg) = match render_plain_resume_to_a4_html(&base_resume) {
+                                Ok((html, default_file_name)) => {
+                                    let dir = dirs::download_dir().unwrap_or_else(default_app_data_dir);
+                                    let dest = dir.join(&default_file_name);
+                                    match render_html_to_pdf_file(&html, &dest) {
+                                        Ok(()) => {
+                                            #[cfg(target_os = "windows")]
+                                            {
+                                                let _ = std::process::Command::new("explorer")
+                                                    .arg(format!("/select,{}", dest.display()))
+                                                    .spawn();
+                                            }
+                                            (
+                                                true,
+                                                format!(
+                                                    "✅ 最新主简历 PDF 已自动生成并在文件夹中选中：\n{}\n\n现在点击下方任意平台按钮（BOSS / 猎聘 / 智联 / 脉脉 / 拉勾 / 前程无忧），把该 PDF 拖进「上传附件简历」即可完成多平台同步！",
+                                                    dest.display()
+                                                ),
+                                            )
+                                        }
+                                        Err(err) => (false, err.to_string()),
+                                    }
+                                }
+                                Err(err) => (false, err),
+                            };
+                            let m_json = serde_json::to_string(&msg).unwrap_or_else(|_| "\"\"".to_string());
+                            let js = format!("window.__BH_AIC_OPT_RESULT__ && window.__BH_AIC_OPT_RESULT__({ok}, {m_json});");
+                            let _ = proxy_clone.send_event(UserEvent::EvaluatePlatformJs(PlatformTab::AiCenter, js));
+                        });
+                    }
+                    AiCenterIpcMessage::OpenPlatformResumePage { tab, url } => {
+                        if let Some(target_tab) = PlatformTab::from_id(&tab) {
+                            let _ = proxy.send_event(UserEvent::SwitchTab(target_tab));
+                            let _ = proxy.send_event(UserEvent::NavigatePlatformUrl(target_tab, url));
+                        }
                     }
                     AiCenterIpcMessage::ExportOptimizedPdf { base_resume } => {
                         let st = storage.clone();

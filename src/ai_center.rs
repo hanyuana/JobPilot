@@ -39,6 +39,14 @@ pub enum AiCenterIpcMessage {
         #[serde(rename = "baseResume", default)]
         base_resume: String,
     },
+    PrepareSyncResumePdf {
+        #[serde(rename = "baseResume", default)]
+        base_resume: String,
+    },
+    OpenPlatformResumePage {
+        tab: String,
+        url: String,
+    },
     ExportOptimizedPdf {
         #[serde(rename = "baseResume", default)]
         base_resume: String,
@@ -257,6 +265,21 @@ pub const AI_CENTER_HTML: &str = r#"<!DOCTYPE html>
       <span class="hint" id="resume-status"></span>
     </div>
     <div class="ai-out" id="ai-opt-out"></div>
+    <div style="margin-top:4px;padding:12px 14px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;display:flex;flex-direction:column;gap:8px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <span style="font-size:13px;font-weight:600;color:#0f172a;">🚀 一键同步这份最新主简历到多个招聘平台（零风控 · 附件 PDF 同步）</span>
+        <button class="btn btn-primary" id="btn-sync-prep-pdf" style="padding:5px 12px;font-size:12px;">📦 1. 生成最新 PDF 并定位文件</button>
+      </div>
+      <div class="row" style="gap:6px;">
+        <span class="hint" style="margin-right:2px;">2. 直达各平台上传附件简历：</span>
+        <button class="btn btn-ghost sync-plat-btn" style="padding:4px 10px;font-size:12px;" data-tab="boss" data-url="https://www.zhipin.com/web/geek/resume">BOSS 直聘</button>
+        <button class="btn btn-ghost sync-plat-btn" style="padding:4px 10px;font-size:12px;" data-tab="liepin" data-url="https://c.liepin.com/resume/getresumedetail">猎聘</button>
+        <button class="btn btn-ghost sync-plat-btn" style="padding:4px 10px;font-size:12px;" data-tab="zhaopin" data-url="https://i.zhaopin.com/resume">智联招聘</button>
+        <button class="btn btn-ghost sync-plat-btn" style="padding:4px 10px;font-size:12px;" data-tab="maimai" data-url="https://maimai.cn/web/profile">脉脉</button>
+        <button class="btn btn-ghost sync-plat-btn" style="padding:4px 10px;font-size:12px;" data-tab="lagou" data-url="https://www.lagou.com/resume/myresume.html">拉勾</button>
+        <button class="btn btn-ghost sync-plat-btn" style="padding:4px 10px;font-size:12px;" data-tab="job51" data-url="https://i.51job.com/resume/resume_center.php">前程无忧</button>
+      </div>
+    </div>
   </div>
 
   <!-- Card 4: Interactive Multi-Turn AI Resume Refinement Chat -->
@@ -428,6 +451,22 @@ pub const AI_CENTER_HTML: &str = r#"<!DOCTYPE html>
     document.getElementById('resume-status').textContent = '⏳ 正在将当前主简历最新内容直接排版为 A4 PDF...';
     post({ action: 'export_direct_pdf', baseResume: resume });
   };
+  document.getElementById('btn-sync-prep-pdf').onclick = function() {
+    var resume = (document.getElementById('master-resume').value || '').trim();
+    if (resume.length < 15) { document.getElementById('resume-status').textContent = '请先导入、回填或粘贴主简历后再同步'; return; }
+    post({ action: 'save_base_resume', text: resume });
+    document.getElementById('resume-status').textContent = '⏳ 正在自动生成最新主简历 PDF 并打开所在文件夹...';
+    post({ action: 'prepare_sync_resume_pdf', baseResume: resume });
+  };
+  document.querySelectorAll('.sync-plat-btn').forEach(function(btn) {
+    btn.onclick = function() {
+      var tab = btn.getAttribute('data-tab');
+      var url = btn.getAttribute('data-url');
+      if (tab && url) {
+        post({ action: 'open_platform_resume_page', tab: tab, url: url });
+      }
+    };
+  });
   document.getElementById('btn-ai-opt-pdf').onclick = function() {
     var resume = (document.getElementById('master-resume').value || '').trim();
     if (resume.length < 20) { document.getElementById('resume-status').textContent = '请先导入或粘贴简历（至少 20 字）'; return; }
