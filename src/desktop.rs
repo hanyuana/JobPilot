@@ -19,9 +19,10 @@ use wry::WebViewBuilderExtWindows;
 use crate::ai_center::{format_ai_center_render_js, AiCenterIpcMessage, AI_CENTER_HTML};
 use crate::ai_proxy::{
     auto_rewrite_resume_from_jd_stats, diagnose_ai_models, discover_local_magpie,
-    execute_ai_quick_assist, execute_ai_resume_chat, execute_streaming_ai_fetch,
-    generate_interview_prep, generate_tailored_resume_html, optimize_resume_from_jd_stats,
-    render_plain_resume_to_a4_html, AiQuickAssistRequest, AiTailorResumeRequest,
+    execute_ai_hr_reply, execute_ai_quick_assist, execute_ai_resume_chat,
+    execute_streaming_ai_fetch, generate_interview_prep, generate_tailored_resume_html,
+    optimize_resume_from_jd_stats, render_plain_resume_to_a4_html, AiQuickAssistRequest,
+    AiTailorResumeRequest,
 };
 use crate::amap::{AmapCommuteRequest, AmapService};
 use crate::app_settings::{AppSettings, DeliveryLedger, ProxyMode, ScheduleConfig};
@@ -505,6 +506,23 @@ pub fn run_desktop_app() -> Result<()> {
                             serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".to_string());
                         let js = format!(
                             "window.__BOSS_HELPER_MULTI_AI_RESULT__ && window.__BOSS_HELPER_MULTI_AI_RESULT__({req_id_json}, {ok}, {text_json}); window.__BH_NATIVE_CALLBACK__ && window.__BH_NATIVE_CALLBACK__({req_id_json}, {{ ok: {ok}, text: {text_json} }});"
+                        );
+                        let _ = proxy_clone.send_event(UserEvent::EvaluateMainJs(js));
+                    });
+                }
+                IpcRequest::AiReplyHr(hr_req) => {
+                    let st = ipc_storage.clone();
+                    let client = ipc_http_client.clone();
+                    let proxy_clone = ipc_proxy.clone();
+                    thread::spawn(move || {
+                        let req_id_json = serde_json::to_string(&hr_req.request_id)
+                            .unwrap_or_else(|_| "\"\"".to_string());
+                        let res = execute_ai_hr_reply(&st, &client, &hr_req);
+                        let res_json = serde_json::to_string(&res).unwrap_or_else(|_| {
+                            r#"{"ok":false,"action":"ignore","reply":"","intent":"错误","needAttention":false,"error":"序列化失败"}"#.to_string()
+                        });
+                        let js = format!(
+                            "window.__BH_NATIVE_CALLBACK__ && window.__BH_NATIVE_CALLBACK__({req_id_json}, {res_json});"
                         );
                         let _ = proxy_clone.send_event(UserEvent::EvaluateMainJs(js));
                     });

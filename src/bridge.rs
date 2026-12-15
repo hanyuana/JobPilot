@@ -5,7 +5,9 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::ai_proxy::{AiFetchRequest, AiQuickAssistRequest, AiTailorResumeRequest};
+use crate::ai_proxy::{
+    AiFetchRequest, AiHrReplyRequest, AiQuickAssistRequest, AiTailorResumeRequest,
+};
 use crate::amap::AmapCommuteRequest;
 use crate::boss_engine::NATIVE_BOSS_ENGINE_JS;
 use crate::comctx::ComctxMessage;
@@ -45,6 +47,8 @@ pub enum IpcRequest {
     AiFetch(AiFetchRequest),
     #[serde(rename = "ai:quick-assist")]
     AiQuickAssist(AiQuickAssistRequest),
+    #[serde(rename = "ai:reply-hr")]
+    AiReplyHr(AiHrReplyRequest),
     #[serde(rename = "ai:tailor-pdf")]
     AiTailorPdf(AiTailorResumeRequest),
     #[serde(rename = "ai:save-model")]

@@ -1264,6 +1264,324 @@ pub fn render_plain_resume_to_a4_html(resume_text: &str) -> Result<(String, Stri
     Ok((html, default_file_name))
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiHrReplyRequest {
+    pub request_id: String,
+    #[serde(default)]
+    pub hr_name: String,
+    #[serde(default)]
+    pub company: String,
+    #[serde(default)]
+    pub job_title: String,
+    #[serde(default)]
+    pub salary: String,
+    #[serde(default)]
+    pub messages: Vec<String>,
+    #[serde(default)]
+    pub faq_status: String,
+    #[serde(default)]
+    pub faq_salary: String,
+    #[serde(default)]
+    pub faq_arrival: String,
+    #[serde(default)]
+    pub faq_wechat: String,
+    #[serde(default)]
+    pub faq_extra: String,
+    #[serde(default)]
+    pub allow_send_resume: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiHrReplyResult {
+    pub ok: bool,
+    pub action: String,
+    pub reply: String,
+    pub intent: String,
+    pub need_attention: bool,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+impl AiHrReplyResult {
+    pub fn err(msg: impl Into<String>) -> Self {
+        Self {
+            ok: false,
+            action: "ignore".to_string(),
+            reply: String::new(),
+            intent: "错误".to_string(),
+            need_attention: false,
+            error: Some(msg.into()),
+        }
+    }
+}
+
+/// Parses model output (JSON or plain text) into a structured `AiHrReplyResult`.
+pub fn parse_hr_reply_output(raw: &str, allow_send_resume: bool) -> AiHrReplyResult {
+    let cleaned = strip_think_tags(raw);
+    if let Some(obj) = extract_json_object(&cleaned) {
+        let mut action = obj
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("reply")
+            .trim()
+            .to_ascii_lowercase();
+        if !matches!(
+            action.as_str(),
+            "reply" | "send_resume" | "send_resume_and_reply" | "ignore"
+        ) {
+            action = "reply".to_string();
+        }
+        if !allow_send_resume && (action == "send_resume" || action == "send_resume_and_reply") {
+            action = "reply".to_string();
+        }
+        let reply = obj
+            .get("reply")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let intent = obj
+            .get("intent")
+            .and_then(Value::as_str)
+            .unwrap_or("常规沟通")
+            .trim()
+            .to_string();
+        let need_attention = obj
+            .get("needAttention")
+            .or_else(|| obj.get("need_attention"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if action == "reply" && reply.is_empty() {
+            action = "ignore".to_string();
+        }
+        return AiHrReplyResult {
+            ok: true,
+            action,
+            reply,
+            intent,
+            need_attention,
+            error: None,
+        };
+    }
+
+    let fallback = cleaned
+        .trim_matches('"')
+        .trim_matches('\'')
+        .trim()
+        .to_string();
+    if fallback.is_empty() {
+        AiHrReplyResult {
+            ok: true,
+            action: "ignore".to_string(),
+            reply: String::new(),
+            intent: "无需回复".to_string(),
+            need_attention: false,
+            error: None,
+        }
+    } else {
+        AiHrReplyResult {
+            ok: true,
+            action: "reply".to_string(),
+            reply: fallback.chars().take(160).collect(),
+            intent: "常规沟通".to_string(),
+            need_attention: false,
+            error: None,
+        }
+    }
+}
+
+/// Generates an authentic, human-like HR chat reply using the active configured AI model,
+/// grounded in the candidate's master resume and FAQ preferences.
+pub fn execute_ai_hr_reply(
+    storage: &ExtensionStorage,
+    http_client: &BackgroundHttpClient,
+    req: &AiHrReplyRequest,
+) -> AiHrReplyResult {
+    let models_val = storage
+        .storage_get("local:conf-model", None)
+        .ok()
+        .filter(|v| v.as_array().map(|a| !a.is_empty()).unwrap_or(false))
+        .or_else(|| storage.storage_get("sync:conf-model", None).ok())
+        .unwrap_or(Value::Array(vec![]));
+
+    let Some(active_model) = models_val.as_array().and_then(|arr| {
+        arr.iter().find(|item| {
+            let d = item.get("data").unwrap_or(&Value::Null);
+            let url_str = d.get("base_url").and_then(Value::as_str).unwrap_or("").trim();
+            let ok_url = !url_str.is_empty();
+            let is_local = url_str.contains("127.0.0.1") || url_str.contains("localhost");
+            let ok_key = d
+                .get("api_key")
+                .and_then(Value::as_str)
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+            let ok_model = d
+                .get("model")
+                .and_then(Value::as_str)
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+            ok_url && (ok_key || is_local) && ok_model
+        })
+    }) else {
+        return AiHrReplyResult::err(
+            "尚未配置可用 AI 模型，请先在顶部「🤖 AI / 高德」中心配置 API Key 或本地 Magpie。",
+        );
+    };
+
+    if req.messages.is_empty() {
+        return AiHrReplyResult::err("未读取到聊天记录");
+    }
+
+    let data = active_model.get("data").unwrap_or(&Value::Null);
+    let base_url = data
+        .get("base_url")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .trim_end_matches('/');
+    let api_key = data
+        .get("api_key")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let model = data
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+
+    let resume_brief: String = storage
+        .storage_get("local:base-resume", None)
+        .ok()
+        .and_then(|v| v.as_str().map(|s| s.chars().take(1800).collect()))
+        .unwrap_or_default();
+
+    let mut faq_lines = Vec::new();
+    if !req.faq_status.trim().is_empty() {
+        faq_lines.push(format!("- 当前在职状态：{}", req.faq_status.trim()));
+    }
+    if !req.faq_arrival.trim().is_empty() {
+        faq_lines.push(format!("- 最快到岗时间：{}", req.faq_arrival.trim()));
+    }
+    if !req.faq_salary.trim().is_empty() {
+        faq_lines.push(format!("- 期望薪资：{}", req.faq_salary.trim()));
+    }
+    if !req.faq_wechat.trim().is_empty() {
+        faq_lines.push(format!("- 微信/联系方式策略：{}", req.faq_wechat.trim()));
+    }
+    if !req.faq_extra.trim().is_empty() {
+        faq_lines.push(format!("- 其他补充：{}", req.faq_extra.trim()));
+    }
+    let faq_block = if faq_lines.is_empty() {
+        "（未填写额外 FAQ，若涉及敏感薪资或具体面试排期，请礼貌表示稍后确认具体时间/面议）".to_string()
+    } else {
+        faq_lines.join("\n")
+    };
+
+    let chat_history = req
+        .messages
+        .iter()
+        .rev()
+        .take(10)
+        .rev()
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let system_prompt = "你正在代表求职者本人（第一人称“我”）在 BOSS 直聘聊天窗口自动回复 HR/面试官。\
+必须严格遵守以下规则：\n\
+1. 语气自然、真诚、简练（20~100字），像真实职场人打字，严禁使用“作为一个AI”“根据您的要求”等机械套话。\n\
+2. 严禁虚构简历里没有的项目、学历或技能；简历未提及的细节可礼貌回复“面试时可以详细沟通”。\n\
+3. 只输出一个合法的 JSON 对象，不要包含 Markdown 代码块或任何额外解释，格式严格为：\n\
+{\"action\":\"reply|send_resume|send_resume_and_reply|ignore\",\"intent\":\"要简历|约面试|问薪资|问基本信息|常规破冰|拒信结束|其他\",\"needAttention\":false,\"reply\":\"给HR的回复正文\"}\n\
+4. action 判定标准：\n\
+- 若 HR 明确表示不合适/已招满/暂不匹配，或最新消息只是系统自动卡片无需回复：action 必须为 \"ignore\"，reply 留空。\n\
+- 若 HR 索要简历/附件简历：允许发简历时用 \"send_resume_and_reply\"，reply 写类似“您好，附件简历已发给您，请查收，期待进一步沟通~”；不允许发简历时用 \"reply\"。\n\
+- 若 HR 约面试时间/发面试邀请/问具体薪资/要换微信：用 \"reply\" 礼貌承接（依据 FAQ 回答，没写 FAQ 则回复“好的，我看下日程稍后确认具体时间发您”或“薪资可以结合岗位定级面议”），并将 needAttention 设为 true。\n\
+- 其他常规打招呼/询问技术栈/在职状态：用 \"reply\" 自然作答。";
+
+    let user_prompt = format!(
+        "【对方信息】\nHR：{}\n公司：{}\n职位：{}（薪资：{}）\n是否允许自动点发简历按钮：{}\n\n\
+【我的个人 FAQ 设定】\n{}\n\n\
+【我的简历摘要】\n{}\n\n\
+【最近聊天记录（从旧到新）】\n{}\n\n\
+请根据最新一条 HR 的消息输出严格 JSON：",
+        req.hr_name.trim(),
+        req.company.trim(),
+        req.job_title.trim(),
+        req.salary.trim(),
+        if req.allow_send_resume { "允许" } else { "不允许" },
+        faq_block,
+        if resume_brief.trim().is_empty() {
+            "（暂无主简历正文）"
+        } else {
+            resume_brief.trim()
+        },
+        chat_history
+    );
+
+    let endpoint = if base_url.ends_with("/chat/completions") {
+        base_url.to_string()
+    } else if base_url.ends_with("/v1") {
+        format!("{base_url}/chat/completions")
+    } else {
+        format!("{base_url}/v1/chat/completions")
+    };
+
+    let payload = json!({
+        "model": model,
+        "messages": [
+            { "role": "system", "content": system_prompt },
+            { "role": "user", "content": user_prompt }
+        ],
+        "temperature": 0.45,
+        "max_tokens": 360
+    });
+
+    let client = http_client.client_for_url(&endpoint);
+    let mut rb = client
+        .post(&endpoint)
+        .timeout(Duration::from_secs(40))
+        .header("Content-Type", "application/json");
+    if !api_key.is_empty() {
+        rb = rb.header("Authorization", format!("Bearer {api_key}"));
+    }
+
+    let resp = match rb.json(&payload).send() {
+        Ok(r) => r,
+        Err(e) => return AiHrReplyResult::err(format!("AI 请求失败: {e}")),
+    };
+    let status = resp.status();
+    let body_text = match resp.text() {
+        Ok(t) => t,
+        Err(e) => return AiHrReplyResult::err(format!("读取 AI 响应失败: {e}")),
+    };
+    if !status.is_success() {
+        let snippet: String = body_text.chars().take(180).collect();
+        return AiHrReplyResult::err(format!("AI 接口返回 HTTP {status}: {snippet}"));
+    }
+    let val: Value = match serde_json::from_str(&body_text) {
+        Ok(v) => v,
+        Err(e) => return AiHrReplyResult::err(format!("解析 AI JSON 失败: {e}")),
+    };
+    let content = val
+        .get("choices")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first())
+        .and_then(|c| c.get("message"))
+        .and_then(|m| m.get("content"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if content.is_empty() {
+        return AiHrReplyResult::err("AI 返回内容为空");
+    }
+
+    parse_hr_reply_output(content, req.allow_send_resume)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1288,5 +1606,28 @@ mod tests {
         let cleaned = sanitize_ai_json_response(&bytes);
         let parsed: Value = serde_json::from_slice(&cleaned).unwrap();
         assert_eq!(parsed["choices"][0]["message"]["content"], "{\"score\": 95}");
+    }
+
+    #[test]
+    fn test_parse_hr_reply_output_json_and_resume_guard() {
+        let raw = "<think>HR 要简历</think>{\"action\":\"send_resume_and_reply\",\"intent\":\"要简历\",\"needAttention\":false,\"reply\":\"您好，简历已发给您，请查收~\"}";
+        let res = parse_hr_reply_output(raw, true);
+        assert!(res.ok);
+        assert_eq!(res.action, "send_resume_and_reply");
+        assert_eq!(res.intent, "要简历");
+        assert!(!res.need_attention);
+        assert!(res.reply.contains("请查收"));
+
+        // When allow_send_resume is false, downgrade to reply
+        let res_no_resume = parse_hr_reply_output(raw, false);
+        assert_eq!(res_no_resume.action, "reply");
+    }
+
+    #[test]
+    fn test_parse_hr_reply_output_plain_fallback() {
+        let res = parse_hr_reply_output("您好，目前在职看机会，两周内可以到岗。", true);
+        assert!(res.ok);
+        assert_eq!(res.action, "reply");
+        assert!(res.reply.contains("两周内"));
     }
 }

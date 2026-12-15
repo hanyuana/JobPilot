@@ -1171,10 +1171,25 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     var stopFlag = false;
     var sentCount = 0;
     var skipCount = 0;
+    var skipReasons = {};
     var deliveredCards = new WeakSet();
     var roundVisited = new WeakSet();
     var scheduledCap = 0;
     var sentThisRun = 0;
+
+    function recordSkip(reason) {
+      skipCount++;
+      var raw = String(reason || '其他').replace(/^(跳过:|拦截:|失败:)/, '').trim();
+      var bucket = raw.length > 10 ? raw.slice(0, 10) : (raw || '其他');
+      skipReasons[bucket] = (skipReasons[bucket] || 0) + 1;
+    }
+
+    function formatSkipSummary() {
+      var entries = Object.keys(skipReasons).map(function(k) { return [k, skipReasons[k]]; });
+      if (!entries.length) return '暂无跳过记录';
+      entries.sort(function(a, b) { return b[1] - a[1]; });
+      return entries.slice(0, 6).map(function(e) { return e[0] + ' ' + e[1]; }).join(' · ');
+    }
 
     window.__BH_START_SCHEDULED_RUN__ = function(maxPerRun) {
       if (running || !isBossJobListPage()) return;
@@ -1187,7 +1202,12 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       var today = Math.max(runtimeCfg.todayCount || 0, sentCount);
       var lim = runtimeCfg.dailyLimit || 80;
       statPill.textContent = '今日已投 ' + today + '/' + lim + ' · 本轮 ' + sentCount + ' · 跳过 ' + skipCount;
+      statPill.title = '点击查看跳过原因明细：' + formatSkipSummary();
+      statPill.style.cursor = 'pointer';
     }
+    statPill.onclick = function() {
+      setLog('📊 跳过明细：' + formatSkipSummary());
+    };
     uiRefreshStat = updateStatPill;
     updateStatPill();
 
@@ -1409,6 +1429,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       running = true;
       stopFlag = false;
       sentThisRun = 0;
+      skipReasons = {};
       roundVisited = new WeakSet();
       runBtn.className = 'bh-btn danger';
       runBtn.textContent = '⏹ 停止投递 (Esc)';
@@ -1491,14 +1512,14 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           var metaLoc = [meta.cityName, meta.areaDistrict, meta.businessDistrict, meta.address].filter(Boolean).join(' ');
           if (metaLoc) areaText = (areaText + ' ' + metaLoc).trim();
           if (cfg.filterHeadhunter && meta.goldHunter === 1) {
-            skipCount++;
+            recordSkip('猎头岗');
             markCard(nextCard, false, '跳过:猎头岗');
             updateStatPill();
             continue;
           }
         }
         if (cfg.filterHeadhunter && nextCard.querySelector('[class*="hunter"],[class*="headhunter"]')) {
-          skipCount++;
+          recordSkip('猎头岗');
           markCard(nextCard, false, '跳过:猎头岗');
           updateStatPill();
           continue;
@@ -1506,7 +1527,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
 
         var preSkip = checkPreFilter(titleText, compText, salText, fullText, areaText);
         if (preSkip) {
-          skipCount++;
+          recordSkip(preSkip);
           markCard(nextCard, false, '跳过:' + preSkip);
           updateStatPill();
           continue;
@@ -1550,7 +1571,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         ].filter(Boolean).join(' ');
         var detailSkip = checkPreFilter(realTitle, detail.company || compText, realSalary, fullText + ' ' + detail.desc.slice(0, 300), detailLocText);
         if (detailSkip) {
-          skipCount++;
+          recordSkip(detailSkip);
           markCard(nextCard, false, '拦截:' + detailSkip);
           updateStatPill();
           await sleepInterruptible(1200 + Math.floor(Math.random() * 800));
@@ -1587,13 +1608,13 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           }, 15000);
           if (amapRes && amapRes.ok) {
             if (amapRes.straightKm != null && amapRes.straightKm > cfg.amapMaxStraightKm) {
-              skipCount++;
+              recordSkip('距离超限');
               markCard(nextCard, false, '距离' + amapRes.straightKm + 'km超限');
               updateStatPill();
               continue;
             }
             if (amapRes.commuteMinutes != null && amapRes.commuteMinutes > cfg.amapMaxMinutes) {
-              skipCount++;
+              recordSkip('通勤超限');
               markCard(nextCard, false, '通勤' + amapRes.commuteMinutes + '分超限');
               updateStatPill();
               continue;
@@ -1614,7 +1635,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
             var scoreMatch = aiRes.text.match(/(\d{1,3})\s*分/);
             var score = scoreMatch ? parseInt(scoreMatch[1], 10) : 75;
             if (score < cfg.aiMinScore) {
-              skipCount++;
+              recordSkip('AI低分');
               markCard(nextCard, false, 'AI ' + score + '分跳过');
               updateStatPill();
               continue;
@@ -1822,21 +1843,523 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     if (!editor) return false;
     editor.focus();
     if (editor.tagName === 'TEXTAREA' || editor.tagName === 'INPUT') {
-      editor.value = text;
+      var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value') || Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
+      if (setter && setter.set) {
+        setter.set.call(editor, text);
+      } else {
+        editor.value = text;
+      }
     } else {
-      editor.innerText = text;
+      try {
+        var sel = window.getSelection();
+        var range = document.createRange();
+        range.selectNodeContents(editor);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        if (!document.execCommand('insertText', false, text)) {
+          editor.innerText = text;
+        }
+      } catch (_) {
+        editor.innerText = text;
+      }
     }
-    editor.dispatchEvent(new Event('input', { bubbles: true }));
+    try {
+      editor.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType: 'insertText' }));
+    } catch (_) {
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+    }
     editor.dispatchEvent(new Event('change', { bubbles: true }));
     setTimeout(function() {
-      var sendBtn = document.querySelector('.btn-send,button.btn-send,.chat-op .btn-send,.send-btn');
-      if (sendBtn && !sendBtn.disabled) {
+      var sendBtn = document.querySelector('.btn-send:not(.btn-disabled),button.btn-send:not([disabled]),.chat-op .btn-send,.send-btn,.btn-send');
+      if (sendBtn && !sendBtn.disabled && !sendBtn.classList.contains('btn-disabled')) {
         sendBtn.click();
       } else {
         editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
       }
-    }, 180);
+    }, 220);
     return true;
+  }
+
+  function clickSendResumeInBossChat() {
+    var btns = Array.from(document.querySelectorAll('.chat-controls a,.chat-controls button,.message-controls a,.message-controls button,.toolbar-box a,.toolbar-box button,.operate-icon-item,.btn-resume,[class*="resume"]'));
+    var target = btns.find(function(el) {
+      if (!el || el.offsetParent === null) return false;
+      var t = (el.textContent || el.getAttribute('title') || el.getAttribute('aria-label') || '').trim();
+      return /发简历|发送简历/.test(t) && t.length <= 10;
+    });
+    if (!target) return false;
+    target.click();
+    setTimeout(function() {
+      var confirms = Array.from(document.querySelectorAll('.dialog-wrap .btn-sure,.dialog-container .btn-sure,.boss-popup__wrapper .btn-sure,.chat-op .btn-sure,.dialog-footer .btn-primary,.popover-content .btn-sure,button,a'));
+      var okBtn = confirms.find(function(el) {
+        if (!el || el.offsetParent === null) return false;
+        var t = (el.textContent || '').trim();
+        if (!/^(确定|确认|发送|立即发送|发送附件简历)$/.test(t)) return false;
+        return !!el.closest('.dialog-wrap,.dialog-container,.boss-popup__wrapper,.popover,.tooltip,.resume-dialog,.message-dialog,[role="dialog"]');
+      });
+      if (okBtn) okBtn.click();
+    }, 600);
+    return true;
+  }
+
+  // ==================== BOSS 聊天页：完全自动回复 HR 引擎 ====================
+  var HR_CFG_KEY = '__BH_HR_AUTO_CFG_V1__';
+  var HR_REPLIED_KEY = '__BH_HR_REPLIED_MAP_V1__';
+  var HR_LOGS_KEY = '__BH_HR_REPLY_LOGS_V1__';
+  var hrDefaultCfg = {
+    enabled: false,
+    allowSendResume: true,
+    faqStatus: '在职看机会',
+    faqArrival: '两周内可到岗',
+    faqSalary: '面议（结合岗位定级沟通）',
+    faqWechat: '可以先在BOSS上沟通，合适的话再加微信',
+    faqExtra: '',
+    delayMinSec: 4,
+    delayMaxSec: 9,
+    dailyLimit: 120
+  };
+  function loadHrCfg() {
+    try { return Object.assign({}, hrDefaultCfg, JSON.parse(localStorage.getItem(HR_CFG_KEY) || '{}')); } catch (_) { return Object.assign({}, hrDefaultCfg); }
+  }
+  function saveHrCfg(c) {
+    try { localStorage.setItem(HR_CFG_KEY, JSON.stringify(c)); } catch (_) {}
+  }
+  function loadHrRepliedMap() {
+    try { return JSON.parse(localStorage.getItem(HR_REPLIED_KEY) || '{}') || {}; } catch (_) { return {}; }
+  }
+  function saveHrRepliedMap(m) {
+    try {
+      var keys = Object.keys(m);
+      if (keys.length > 300) {
+        keys.sort(function(a, b) { return (m[a].ts || 0) - (m[b].ts || 0); });
+        for (var i = 0; i < keys.length - 250; i++) delete m[keys[i]];
+      }
+      localStorage.setItem(HR_REPLIED_KEY, JSON.stringify(m));
+    } catch (_) {}
+  }
+  function loadHrLogs() {
+    try { return JSON.parse(localStorage.getItem(HR_LOGS_KEY) || '[]') || []; } catch (_) { return []; }
+  }
+  function saveHrLogs(list) {
+    try { localStorage.setItem(HR_LOGS_KEY, JSON.stringify((list || []).slice(0, 80))); } catch (_) {}
+  }
+  function countHrRepliesToday(logs) {
+    var todayStr = new Date().toISOString().slice(0, 10);
+    var n = 0;
+    for (var i = 0; i < logs.length; i++) {
+      if (logs[i] && logs[i].day === todayStr && logs[i].action !== 'ignore') n++;
+    }
+    return n;
+  }
+
+  function extractBossChatContext() {
+    var headerEl = document.querySelector('.chat-conversation .top-info,.chat-conversation .base-info,.chat-record .top-info,.chat-user .base-info');
+    var hrName = '';
+    var company = '';
+    var jobTitle = '';
+    var salary = '';
+    if (headerEl) {
+      var nameNode = headerEl.querySelector('.name,.boss-name,.base-title');
+      if (nameNode) hrName = (nameNode.textContent || '').trim();
+      var compNode = headerEl.querySelector('.base-info span:nth-child(2),.company,.brand-name,.attr');
+      if (compNode) company = (compNode.textContent || '').trim();
+    }
+    var posEl = document.querySelector('.position-content,.position-info,.chat-position-content,.job-info');
+    if (posEl) {
+      var pt = posEl.querySelector('.position-name,.job-name,.title,a');
+      var ps = posEl.querySelector('.salary,.position-salary');
+      jobTitle = ((pt && pt.textContent) || (posEl.textContent || '').split('\n')[0] || '').trim().slice(0, 60);
+      salary = decodeBossSalary((ps && ps.textContent) || '').trim();
+    }
+    if (!hrName) {
+      var activeItem = document.querySelector('.user-list .selected,.geek-item.selected,.friend-content.selected,.user-list li.active');
+      if (activeItem) {
+        var an = activeItem.querySelector('.name-text,.name,.boss-name');
+        hrName = ((an && an.textContent) || (activeItem.textContent || '').split('\n')[0] || '').trim().slice(0, 24);
+      }
+    }
+
+    var msgNodes = Array.from(document.querySelectorAll('.chat-message .message-item,.chat-record li.message-item,.message-list .message-item,ul.im-list > li'));
+    var msgs = [];
+    var lastSender = '';
+    var lastHrText = '';
+    for (var i = 0; i < msgNodes.length; i++) {
+      var node = msgNodes[i];
+      var cls = String(node.className || '');
+      if (/item-system|message-time|time-wrap|system-msg/.test(cls)) continue;
+      var isSelf = /item-myself|message-myself|myself/.test(cls) || !!node.querySelector('.item-myself,.message-myself');
+      var isFriend = /item-friend|message-friend|friend/.test(cls) || !!node.querySelector('.item-friend,.message-friend');
+      if (!isSelf && !isFriend) continue;
+      var txtNode = node.querySelector('.text,.message-text,.msg-text,.chat-text,.resume-card,.card-content') || node;
+      var rawTxt = (txtNode.innerText || txtNode.textContent || '').replace(/\s+/g, ' ').trim();
+      rawTxt = rawTxt.replace(/^(已读|送达)\s*/, '').replace(/\s*(已读|送达)$/, '').trim();
+      if (!rawTxt || rawTxt.length > 500) continue;
+      if (/你与该职位竞争者PK情况|查看详细分析/.test(rawTxt)) continue;
+      if (isSelf) {
+        msgs.push('我: ' + rawTxt);
+        lastSender = 'self';
+      } else {
+        msgs.push('HR: ' + rawTxt);
+        lastSender = 'hr';
+        lastHrText = rawTxt;
+      }
+    }
+    return {
+      hrName: hrName || 'HR',
+      company: company,
+      jobTitle: jobTitle,
+      salary: salary,
+      messages: msgs.slice(-10),
+      lastSender: lastSender,
+      lastHrText: lastHrText,
+      contactKey: (hrName || 'HR') + '|' + (company || jobTitle || '')
+    };
+  }
+
+  function findUnreadBossContact() {
+    var items = Array.from(document.querySelectorAll('.user-list .friend-content,.user-list .geek-item,.user-list li[role="listitem"],.chat-user .friend-content,.friend-list .friend-item'));
+    for (var i = 0; i < items.length; i++) {
+      var el = items[i];
+      if (!el || el.offsetParent === null) continue;
+      var badge = el.querySelector('.notice-badge,.badge-count,.unread-count,.red-dot,.badge');
+      if (!badge) continue;
+      var bStyle = window.getComputedStyle ? window.getComputedStyle(badge) : null;
+      if (bStyle && (bStyle.display === 'none' || bStyle.visibility === 'hidden')) continue;
+      var bTxt = (badge.textContent || '').trim();
+      if (bTxt === '0') continue;
+      var full = (el.textContent || '').trim();
+      if (/BOSS直聘|直聘助手|小秘书|系统消息|系统通知|新职位推荐|防骗提醒/.test(full)) continue;
+      return el;
+    }
+    return null;
+  }
+
+  var hrCfg = loadHrCfg();
+  var hrBusy = false;
+  var hrTimer = null;
+  var hrCooldown = {};
+  var hrSetStatus = function() {};
+  var hrRenderLogs = function() {};
+
+  async function processCurrentChatAutoReply(forceManual) {
+    if (hrBusy || !isBossChatPage()) return;
+    hrBusy = true;
+    try {
+      var ctx = extractBossChatContext();
+      if (!ctx.messages.length) {
+        if (forceManual) hrSetStatus('⚠️ 当前未选中对话或暂无消息');
+        return;
+      }
+      if (!forceManual && ctx.lastSender !== 'hr') {
+        return;
+      }
+      if (!ctx.lastHrText) {
+        if (forceManual) hrSetStatus('⚠️ 暂未读取到 HR 的发言内容');
+        return;
+      }
+      var repliedMap = loadHrRepliedMap();
+      var sig = ctx.lastHrText.slice(0, 80);
+      if (!forceManual) {
+        var prev = repliedMap[ctx.contactKey];
+        if (prev && prev.sig === sig) return;
+        var lastTs = hrCooldown[ctx.contactKey] || 0;
+        if (Date.now() - lastTs < 45000) return;
+        var logsNow = loadHrLogs();
+        if (countHrRepliesToday(logsNow) >= (hrCfg.dailyLimit || 120)) {
+          hrSetStatus('🛑 已达今日自动回复上限 (' + (hrCfg.dailyLimit || 120) + ')');
+          return;
+        }
+      }
+
+      hrSetStatus('🤖 AI 正在分析 ' + ctx.hrName + ' 的消息...');
+      var aiRes = await callHost('ai:reply-hr', {
+        hrName: ctx.hrName,
+        company: ctx.company,
+        jobTitle: ctx.jobTitle,
+        salary: ctx.salary,
+        messages: ctx.messages,
+        faqStatus: hrCfg.faqStatus,
+        faqSalary: hrCfg.faqSalary,
+        faqArrival: hrCfg.faqArrival,
+        faqWechat: hrCfg.faqWechat,
+        faqExtra: hrCfg.faqExtra,
+        allowSendResume: !!hrCfg.allowSendResume
+      }, 45000);
+
+      if (!aiRes || !aiRes.ok) {
+        hrSetStatus('❌ AI 回复失败：' + ((aiRes && aiRes.error) || '请先配置 AI 模型'));
+        return;
+      }
+
+      repliedMap[ctx.contactKey] = { sig: sig, ts: Date.now() };
+      saveHrRepliedMap(repliedMap);
+      hrCooldown[ctx.contactKey] = Date.now();
+
+      var action = String(aiRes.action || 'reply');
+      var intent = String(aiRes.intent || '常规沟通');
+      var replyText = String(aiRes.reply || '').trim();
+      var needAttn = !!aiRes.needAttention;
+
+      if (action === 'ignore') {
+        hrSetStatus('⏭ 识别为「' + intent + '」，无需回复 ' + ctx.hrName);
+      } else {
+        if (!forceManual) {
+          var dMin = Math.max(2, Number(hrCfg.delayMinSec) || 4);
+          var dMax = Math.max(dMin + 1, Number(hrCfg.delayMaxSec) || 9);
+          var waitMs = Math.floor((dMin + Math.random() * (dMax - dMin)) * 1000);
+          hrSetStatus('⏳ 拟人延迟 ' + Math.round(waitMs / 1000) + 's 后回复 ' + ctx.hrName + '...');
+          await new Promise(function(r) { setTimeout(r, waitMs); });
+        }
+        var resumeClicked = false;
+        if ((action === 'send_resume' || action === 'send_resume_and_reply') && hrCfg.allowSendResume) {
+          resumeClicked = clickSendResumeInBossChat();
+          if (resumeClicked) {
+            await new Promise(function(r) { setTimeout(r, 900); });
+          }
+        }
+        if (replyText) {
+          var okSent = sendTextToBossChat(replyText);
+          if (okSent) {
+            hrSetStatus((needAttn ? '📌 ' : '✅ ') + '已自动回复 ' + ctx.hrName + '（' + intent + (resumeClicked ? '+已发简历' : '') + '）');
+          } else {
+            hrSetStatus('⚠️ 未找到聊天输入框，未能发送给 ' + ctx.hrName);
+          }
+        } else if (resumeClicked) {
+          hrSetStatus('✅ 已自动为 ' + ctx.hrName + ' 发送附件简历');
+        }
+      }
+
+      var logs = loadHrLogs();
+      logs.unshift({
+        ts: Date.now(),
+        day: new Date().toISOString().slice(0, 10),
+        hrName: ctx.hrName,
+        company: ctx.company || ctx.jobTitle || '',
+        intent: intent,
+        action: action,
+        hrMsg: ctx.lastHrText.slice(0, 80),
+        reply: replyText || (action === 'send_resume' ? '[已点击发简历]' : '[已忽略]'),
+        needAttention: needAttn
+      });
+      saveHrLogs(logs);
+      hrRenderLogs();
+    } finally {
+      hrBusy = false;
+    }
+  }
+
+  async function hrAutoScanTick() {
+    if (!hrCfg.enabled || hrBusy || !isBossChatPage()) return;
+    // 1. 先检查当前打开的对话是否有未回复的 HR 消息
+    var cur = extractBossChatContext();
+    var map = loadHrRepliedMap();
+    if (cur.lastSender === 'hr' && cur.lastHrText) {
+      var prev = map[cur.contactKey];
+      var lastTs = hrCooldown[cur.contactKey] || 0;
+      if ((!prev || prev.sig !== cur.lastHrText.slice(0, 80)) && Date.now() - lastTs >= 45000) {
+        await processCurrentChatAutoReply(false);
+        return;
+      }
+    }
+    // 2. 再扫描左侧未读红点联系人
+    var unreadEl = findUnreadBossContact();
+    if (unreadEl) {
+      hrSetStatus('🔔 发现未读 HR 消息，正在切换读取...');
+      unreadEl.click();
+      await new Promise(function(r) { setTimeout(r, 1400); });
+      await processCurrentChatAutoReply(false);
+    }
+  }
+
+  function ensureHrLoop() {
+    if (hrTimer) {
+      clearInterval(hrTimer);
+      hrTimer = null;
+    }
+    if (hrCfg.enabled) {
+      hrTimer = setInterval(hrAutoScanTick, 5500);
+    }
+  }
+
+  function mountChatAutoReplyBar() {
+    if (!document.body) return;
+    var root = document.getElementById('bh-hr-dock');
+    if (!isBossChatPage()) {
+      if (root) root.style.display = 'none';
+      return;
+    }
+    if (root) {
+      root.style.display = '';
+      return;
+    }
+
+    if (!document.getElementById('bh-hr-style')) {
+      var st = document.createElement('style');
+      st.id = 'bh-hr-style';
+      st.textContent = [
+        '#bh-hr-dock{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","Microsoft YaHei",sans-serif;position:fixed;bottom:12px;left:50%;transform:translateX(-50%);width:min(980px,calc(100vw - 24px));z-index:2147483641;display:flex;flex-direction:column-reverse;gap:8px;}',
+        '#bh-hr-dock.collapsed{width:auto;left:auto;right:18px;bottom:16px;transform:none;}',
+        '#bh-hr-dock.collapsed .bh-hr-bar > *:not(.bh-hr-brand):not(#bh-hr-min):not(#bh-hr-stat){display:none!important;}',
+        '#bh-hr-dock.collapsed .bh-hr-drawer{display:none!important;}',
+        '.bh-hr-bar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:7px 12px;border-radius:14px;background:rgba(255,255,255,0.96);backdrop-filter:blur(20px);border:0.5px solid rgba(0,190,189,0.28);box-shadow:0 8px 28px rgba(15,23,42,0.16);}',
+        '.bh-hr-brand{font-weight:700;font-size:13px;color:#0f172a;display:inline-flex;align-items:center;gap:6px;user-select:none;}',
+        '.bh-hr-btn{cursor:pointer;border:0.5px solid rgba(0,0,0,0.12);border-radius:8px;padding:5px 10px;font-size:12px;font-weight:500;background:#fff;color:#1d1d1f;white-space:nowrap;}',
+        '.bh-hr-btn:hover{border-color:#00bebd;color:#008f8f;}',
+        '.bh-hr-btn.on{background:#ef4444;border-color:#ef4444;color:#fff;font-weight:600;}',
+        '.bh-hr-btn.primary{background:#00bebd;border-color:#00bebd;color:#fff;font-weight:600;}',
+        '.bh-hr-stat{font-size:11.5px;color:#515154;background:#f5f5f7;padding:3px 9px;border-radius:999px;white-space:nowrap;}',
+        '.bh-hr-log{margin-left:auto;font-size:11.5px;color:#475569;max-width:300px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+        '.bh-hr-drawer{display:none;border-radius:14px;background:rgba(255,255,255,0.98);backdrop-filter:blur(18px);border:0.5px solid rgba(0,0,0,0.12);box-shadow:0 12px 32px rgba(15,23,42,0.16);padding:12px 14px;font-size:12px;color:#1d1d1f;}',
+        '.bh-hr-drawer.open{display:block;}',
+        '.bh-hr-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px 12px;}',
+        '.bh-hr-field{display:flex;flex-direction:column;gap:3px;}',
+        '.bh-hr-field label{font-size:11.5px;color:#64748b;}',
+        '.bh-hr-field input{padding:5px 8px;border:1px solid #d2d2d7;border-radius:7px;font-size:12px;}'
+      ].join('');
+      document.head.appendChild(st);
+    }
+
+    root = document.createElement('div');
+    root.id = 'bh-hr-dock';
+    root.innerHTML = [
+      '<div class="bh-hr-bar">',
+        '<span class="bh-hr-brand"><span style="width:8px;height:8px;border-radius:50%;background:#00bebd;display:inline-block;"></span>AI 自动回复 HR</span>',
+        '<button type="button" class="bh-hr-btn ' + (hrCfg.enabled ? 'on' : 'primary') + '" id="bh-hr-toggle">' + (hrCfg.enabled ? '⏹ 停止全自动回复' : '🤖 开启全自动回复 HR') + '</button>',
+        '<button type="button" class="bh-hr-btn" id="bh-hr-once">✨ 立即回复当前对话</button>',
+        '<button type="button" class="bh-hr-btn" id="bh-hr-faq-btn">⚙ FAQ 与规则</button>',
+        '<button type="button" class="bh-hr-btn" id="bh-hr-log-btn">📋 回复记录(0)</button>',
+        '<span class="bh-hr-stat" id="bh-hr-stat">今日已回 0/' + (hrCfg.dailyLimit || 120) + '</span>',
+        '<span class="bh-hr-log" id="bh-hr-status">' + (hrCfg.enabled ? '🟢 正在巡检未读 HR 消息...' : '待机中 · 开启后自动扫未读并回复') + '</span>',
+        '<button type="button" class="bh-hr-btn" id="bh-hr-min" title="折叠/展开" style="padding:4px 8px;">－</button>',
+      '</div>',
+      '<div class="bh-hr-drawer" id="bh-hr-faq-drawer">',
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">',
+          '<b>个人求职 FAQ（AI 自动回复 HR 时严格按此口径作答）</b>',
+          '<button type="button" class="bh-hr-btn" id="bh-hr-faq-close">收起</button>',
+        '</div>',
+        '<div class="bh-hr-grid">',
+          '<div class="bh-hr-field"><label>当前在职状态</label><input id="hf-status" placeholder="如：在职看机会 / 已离职随时到岗"></div>',
+          '<div class="bh-hr-field"><label>最快到岗时间</label><input id="hf-arrival" placeholder="如：两周内 / 1个月内"></div>',
+          '<div class="bh-hr-field"><label>期望薪资口径</label><input id="hf-salary" placeholder="如：面议 / 25-30K"></div>',
+          '<div class="bh-hr-field"><label>微信/电话策略</label><input id="hf-wechat" placeholder="如：合适再加微信 / 填微信号"></div>',
+          '<div class="bh-hr-field" style="grid-column:span 2;"><label>补充说明（可选）</label><input id="hf-extra" placeholder="如：只看北京海淀/朝阳，不接受外包，擅长 Vue3/React/AI 应用"></div>',
+          '<div class="bh-hr-field"><label>回复拟人延迟（秒，最小~最大）</label><div style="display:flex;gap:6px;"><input id="hf-dmin" type="number" min="2" max="30" style="width:72px;"><input id="hf-dmax" type="number" min="3" max="60" style="width:72px;"></div></div>',
+          '<div class="bh-hr-field"><label>每日自动回复上限</label><input id="hf-lim" type="number" min="5" max="300" style="width:100px;"></div>',
+        '</div>',
+        '<div style="margin-top:8px;display:flex;align-items:center;gap:12px;">',
+          '<label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="hf-resume"> HR 索要简历时自动点击「发简历」</label>',
+          '<span style="color:#64748b;font-size:11px;margin-left:auto;">自动保存 · 拒信自动静默不回 · 约面/谈薪标红提醒</span>',
+        '</div>',
+      '</div>',
+      '<div class="bh-hr-drawer" id="bh-hr-log-drawer">',
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">',
+          '<b>AI 自动回复记录（📌 表示约面/谈薪建议人工留意）</b>',
+          '<div style="display:flex;gap:6px;"><button type="button" class="bh-hr-btn" id="bh-hr-log-clear">清空</button><button type="button" class="bh-hr-btn" id="bh-hr-log-close">收起</button></div>',
+        '</div>',
+        '<div id="bh-hr-log-list" style="max-height:220px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;"></div>',
+      '</div>'
+    ].join('');
+    document.body.appendChild(root);
+
+    var $h = function(s) { return root.querySelector(s); };
+    var toggleBtn = $h('#bh-hr-toggle');
+    var onceBtn = $h('#bh-hr-once');
+    var faqDrawer = $h('#bh-hr-faq-drawer');
+    var logDrawer = $h('#bh-hr-log-drawer');
+    var statusEl = $h('#bh-hr-status');
+    var statEl = $h('#bh-hr-stat');
+    var logBtn = $h('#bh-hr-log-btn');
+    var logList = $h('#bh-hr-log-list');
+    var minBtn = $h('#bh-hr-min');
+
+    hrSetStatus = function(msg) {
+      statusEl.textContent = msg;
+      statusEl.title = msg;
+    };
+
+    hrRenderLogs = function() {
+      var logs = loadHrLogs();
+      var todayN = countHrRepliesToday(logs);
+      statEl.textContent = '今日已回 ' + todayN + '/' + (hrCfg.dailyLimit || 120);
+      logBtn.textContent = '📋 回复记录(' + logs.length + ')';
+      if (!logs.length) {
+        logList.innerHTML = '<div style="color:#94a3b8;text-align:center;padding:12px;">暂无自动回复记录</div>';
+        return;
+      }
+      logList.innerHTML = logs.slice(0, 30).map(function(it) {
+        var t = new Date(it.ts || Date.now()).toLocaleTimeString();
+        var esc = function(s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;'); };
+        var bg = it.needAttention ? '#fffbeb' : '#f8fafc';
+        var bd = it.needAttention ? '#f59e0b' : '#e2e8f0';
+        return '<div style="border:1px solid ' + bd + ';background:' + bg + ';border-radius:8px;padding:7px 9px;">' +
+          '<div style="display:flex;justify-content:space-between;font-weight:600;color:#0f172a;margin-bottom:3px;">' +
+            '<span>' + (it.needAttention ? '📌 ' : '') + esc(it.hrName) + (it.company ? ' · ' + esc(it.company) : '') + ' <span style="font-weight:500;color:#0d9488;">[' + esc(it.intent) + ']</span></span>' +
+            '<span style="font-weight:400;color:#94a3b8;font-size:11px;">' + t + '</span>' +
+          '</div>' +
+          '<div style="color:#64748b;font-size:11.5px;margin-bottom:2px;">HR：' + esc(it.hrMsg) + '</div>' +
+          '<div style="color:#1e293b;font-size:12px;">我：' + esc(it.reply) + '</div>' +
+        '</div>';
+      }).join('');
+    };
+
+    $h('#hf-status').value = hrCfg.faqStatus || '';
+    $h('#hf-arrival').value = hrCfg.faqArrival || '';
+    $h('#hf-salary').value = hrCfg.faqSalary || '';
+    $h('#hf-wechat').value = hrCfg.faqWechat || '';
+    $h('#hf-extra').value = hrCfg.faqExtra || '';
+    $h('#hf-dmin').value = hrCfg.delayMinSec || 4;
+    $h('#hf-dmax').value = hrCfg.delayMaxSec || 9;
+    $h('#hf-lim').value = hrCfg.dailyLimit || 120;
+    $h('#hf-resume').checked = hrCfg.allowSendResume !== false;
+
+    function syncHrFaq() {
+      hrCfg.faqStatus = $h('#hf-status').value.trim();
+      hrCfg.faqArrival = $h('#hf-arrival').value.trim();
+      hrCfg.faqSalary = $h('#hf-salary').value.trim();
+      hrCfg.faqWechat = $h('#hf-wechat').value.trim();
+      hrCfg.faqExtra = $h('#hf-extra').value.trim();
+      hrCfg.delayMinSec = Math.max(2, parseInt($h('#hf-dmin').value, 10) || 4);
+      hrCfg.delayMaxSec = Math.max(hrCfg.delayMinSec + 1, parseInt($h('#hf-dmax').value, 10) || 9);
+      hrCfg.dailyLimit = Math.max(5, parseInt($h('#hf-lim').value, 10) || 120);
+      hrCfg.allowSendResume = $h('#hf-resume').checked;
+      saveHrCfg(hrCfg);
+      hrRenderLogs();
+    }
+    faqDrawer.addEventListener('input', syncHrFaq);
+    faqDrawer.addEventListener('change', syncHrFaq);
+
+    toggleBtn.onclick = function() {
+      hrCfg.enabled = !hrCfg.enabled;
+      saveHrCfg(hrCfg);
+      toggleBtn.className = 'bh-hr-btn ' + (hrCfg.enabled ? 'on' : 'primary');
+      toggleBtn.textContent = hrCfg.enabled ? '⏹ 停止全自动回复' : '🤖 开启全自动回复 HR';
+      hrSetStatus(hrCfg.enabled ? '🟢 全自动巡检已启动（每5.5秒扫未读）' : '已暂停自动回复');
+      ensureHrLoop();
+      if (hrCfg.enabled) hrAutoScanTick();
+    };
+    onceBtn.onclick = function() { processCurrentChatAutoReply(true); };
+    $h('#bh-hr-faq-btn').onclick = function() {
+      logDrawer.classList.remove('open');
+      faqDrawer.classList.toggle('open');
+    };
+    $h('#bh-hr-faq-close').onclick = function() { faqDrawer.classList.remove('open'); };
+    logBtn.onclick = function() {
+      faqDrawer.classList.remove('open');
+      hrRenderLogs();
+      logDrawer.classList.toggle('open');
+    };
+    $h('#bh-hr-log-close').onclick = function() { logDrawer.classList.remove('open'); };
+    $h('#bh-hr-log-clear').onclick = function() {
+      saveHrLogs([]);
+      hrRenderLogs();
+    };
+    minBtn.onclick = function() {
+      var collapsed = root.classList.toggle('collapsed');
+      minBtn.textContent = collapsed ? '＋' : '－';
+    };
+
+    hrRenderLogs();
+    ensureHrLoop();
   }
 
   var lastAutoSentChatKey = '';
@@ -1873,7 +2396,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     if (!existing) {
       existing = document.createElement('div');
       existing.id = 'bh-chat-greet-bar';
-      existing.style.cssText = 'position:fixed;right:24px;bottom:22px;z-index:2147483640;max-width:460px;background:rgba(255,255,255,0.97);backdrop-filter:blur(16px);border:1px solid rgba(0,190,189,0.35);border-radius:12px;box-shadow:0 8px 28px rgba(15,23,42,0.14);padding:10px 14px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;font-size:12.5px;color:#1d1d1f;';
+      existing.style.cssText = 'position:fixed;right:24px;bottom:78px;z-index:2147483640;max-width:440px;background:rgba(255,255,255,0.97);backdrop-filter:blur(16px);border:1px solid rgba(0,190,189,0.35);border-radius:12px;box-shadow:0 8px 28px rgba(15,23,42,0.14);padding:10px 14px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;font-size:12.5px;color:#1d1d1f;';
       document.body.appendChild(existing);
     }
     existing.style.display = '';
@@ -1935,6 +2458,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
 
   function tryMount() {
     mountBossBar();
+    mountChatAutoReplyBar();
     mountChatGreetBar();
   }
 

@@ -1,6 +1,7 @@
 # Rust build artifacts
 /target/
 /dist/
+/.workbuddy/
 
 # Bundled Electron runtime binaries
 /*.exe
