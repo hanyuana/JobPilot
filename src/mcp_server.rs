@@ -1,0 +1,579 @@
+use std::io::{self, BufRead, Write};
+use std::path::PathBuf;
+
+use serde_json::{json, Value};
+
+use crate::ai_proxy::render_plain_resume_to_a4_html;
+use crate::app_settings::{AppSettings, DeliveryLedger};
+use crate::pdf::render_html_to_pdf_file;
+use crate::storage::ExtensionStorage;
+
+/// Runs a standards-compliant MCP (Model Context Protocol) JSON-RPC 2.0 server over stdio.
+/// Compatible with Antigravity, Codex CLI, WorkBuddy, Cursor, and Claude Desktop.
+pub fn run_mcp_stdio_server() {
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut out = stdout.lock();
+
+    for line_res in stdin.lock().lines() {
+        let Ok(line) = line_res else {
+            break;
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(req) = serde_json::from_str::<Value>(trimmed) else {
+            let err_resp = json!({
+                "jsonrpc": "2.0",
+                "id": Value::Null,
+                "error": { "code": -32700, "message": "Parse error" }
+            });
+            let _ = writeln!(out, "{err_resp}");
+            let _ = out.flush();
+            continue;
+        };
+
+        if let Some(resp) = handle_mcp_request(&req) {
+            if let Ok(serialized) = serde_json::to_string(&resp) {
+                let _ = writeln!(out, "{serialized}");
+                let _ = out.flush();
+            }
+        }
+    }
+}
+
+/// Dispatches a single JSON-RPC 2.0 MCP request and returns an optional response
+/// (`None` for notifications without an `id`).
+pub fn handle_mcp_request(req: &Value) -> Option<Value> {
+    let id = req.get("id").cloned();
+    let method = req.get("method").and_then(Value::as_str).unwrap_or("");
+    let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
+
+    // Notifications have no `id` and expect no response
+    if id.is_none() || method.starts_with("notifications/") {
+        return None;
+    }
+    let req_id = id.unwrap_or(Value::Null);
+
+    match method {
+        "initialize" => {
+            let client_ver = params
+                .get("protocolVersion")
+                .and_then(Value::as_str)
+                .unwrap_or("2024-11-05");
+            Some(json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "protocolVersion": client_ver,
+                    "capabilities": {
+                        "tools": { "listChanged": false }
+                    },
+                    "serverInfo": {
+                        "name": "jobpilot",
+                        "version": env!("CARGO_PKG_VERSION")
+                    }
+                }
+            }))
+        }
+        "ping" => Some(json!({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {}
+        })),
+        "tools/list" => Some(json!({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "tools": mcp_tool_definitions()
+            }
+        })),
+        "tools/call" => {
+            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+            let args = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            let (is_error, text) = execute_mcp_tool(name, &args);
+            Some(json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [{ "type": "text", "text": text }],
+                    "isError": is_error
+                }
+            }))
+        }
+        _ => Some(json!({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": {
+                "code": -32601,
+                "message": format!("Method not found: {method}")
+            }
+        })),
+    }
+}
+
+pub fn mcp_tool_definitions() -> Value {
+    json!([
+        {
+            "name": "jobpilot_get_stats",
+            "description": "获取 JobPilot 求职总览统计：今日投递数、累计投递数、各平台分布、求职漏斗 CRM 各阶段数量（已投递/HR已回/约面试/面试中/已拿Offer/已淘汰）与回复率。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "jobpilot_list_deliveries",
+            "description": "查询 JobPilot 投递台账与求职 CRM 记录，支持按公司/岗位关键词、平台、跟进阶段筛选，可选返回完整 JD 与 AI 招呼语。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "keyword": { "type": "string", "description": "按公司名或职位名模糊搜索（可选）" },
+                    "platform": { "type": "string", "description": "按平台筛选，如 BOSS 直聘、猎聘、智联招聘（可选）" },
+                    "stage": { "type": "string", "description": "按跟进阶段筛选：已投递、HR已回、约面试、面试中、已拿Offer、已淘汰（可选）" },
+                    "limit": { "type": "integer", "description": "最多返回条数，默认 30，最大 200" },
+                    "includeJd": { "type": "boolean", "description": "是否包含完整招聘要求 JD 原文，默认 false" }
+                }
+            }
+        },
+        {
+            "name": "jobpilot_update_stage",
+            "description": "更新 JobPilot 投递台账中某家公司的求职漏斗阶段（如 约面试、面试中、已拿Offer、已淘汰）与 HR 互动备注。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "timestampMs": { "type": "integer", "description": "投递记录的精确 timestampMs（可选，若提供则按时间戳精确更新）" },
+                    "company": { "type": "string", "description": "公司名称（当未提供 timestampMs 时用于匹配）" },
+                    "jobTitle": { "type": "string", "description": "岗位名称（可选，辅助匹配）" },
+                    "stage": { "type": "string", "description": "目标阶段：已投递、HR已回、约面试、面试中、已拿Offer、已淘汰" },
+                    "hrNote": { "type": "string", "description": "HR 互动摘要或面试时间备注（可选）" }
+                },
+                "required": ["stage"]
+            }
+        },
+        {
+            "name": "jobpilot_get_jd_trends",
+            "description": "汇总 JobPilot 已投递岗位的高频技能与招聘要求排行，以及近期真实 JD 样本，便于直接据此优化主简历或准备面试。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "jobpilot_get_resume",
+            "description": "读取 JobPilot 当前保存的全平台通用主简历正文。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "jobpilot_save_resume",
+            "description": "将优化后的主简历正文写回 JobPilot（覆盖保存），立即生效于后续投递打分、AI 自动回复 HR 与 PDF 导出。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "text": { "type": "string", "description": "新的主简历完整正文（支持纯文本或 Markdown）" }
+                },
+                "required": ["text"]
+            }
+        },
+        {
+            "name": "jobpilot_export_resume_pdf",
+            "description": "将 JobPilot 当前主简历（或指定文本）排版并渲染为精美 A4 PDF 文件，保存到指定路径或默认下载目录。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "text": { "type": "string", "description": "可选：指定要导出的简历正文；留空则自动使用 JobPilot 当前主简历" },
+                    "outputPath": { "type": "string", "description": "可选：输出 PDF 的完整路径；留空则自动保存到系统下载目录" }
+                }
+            }
+        },
+        {
+            "name": "jobpilot_manage_blacklist",
+            "description": "查看、添加或移除 JobPilot 的自定义屏蔽公司/关键词黑名单。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["list", "add", "remove"], "description": "操作类型：list / add / remove" },
+                    "items": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "要添加或移除的公司名/关键词列表（add/remove 时必填）"
+                    }
+                },
+                "required": ["action"]
+            }
+        }
+    ])
+}
+
+fn execute_mcp_tool(name: &str, args: &Value) -> (bool, String) {
+    match name {
+        "jobpilot_get_stats" => tool_get_stats(),
+        "jobpilot_list_deliveries" => tool_list_deliveries(args),
+        "jobpilot_update_stage" => tool_update_stage(args),
+        "jobpilot_get_jd_trends" => tool_get_jd_trends(),
+        "jobpilot_get_resume" => tool_get_resume(),
+        "jobpilot_save_resume" => tool_save_resume(args),
+        "jobpilot_export_resume_pdf" => tool_export_resume_pdf(args),
+        "jobpilot_manage_blacklist" => tool_manage_blacklist(args),
+        _ => (true, format!("未知工具: {name}")),
+    }
+}
+
+fn tool_get_stats() -> (bool, String) {
+    let settings = AppSettings::load_from(&AppSettings::default_file_path());
+    let ledger = DeliveryLedger::default_app_ledger();
+    let snap = ledger.snapshot(&settings, None);
+
+    let replied: usize = ["HR已回", "约面试", "面试中", "已拿Offer"]
+        .iter()
+        .map(|k| snap.funnel_counts.get(*k).copied().unwrap_or(0))
+        .sum();
+    let reply_rate = if snap.all_time_total > 0 {
+        (replied * 100) / snap.all_time_total
+    } else {
+        0
+    };
+
+    let summary = json!({
+        "todayDate": snap.today_date,
+        "todayTotal": snap.today_total,
+        "allTimeTotal": snap.all_time_total,
+        "appliedCompanyCount": snap.applied_companies.len(),
+        "jdRecordedCount": snap.jd_recorded_count,
+        "todayByPlatform": snap.today_by_platform,
+        "funnelCounts": snap.funnel_counts,
+        "replyRatePercent": reply_rate,
+        "dailyLimitPerPlatform": settings.daily_limit_per_platform,
+        "scheduleEnabled": settings.schedule.enabled,
+        "scheduleSlots": settings.schedule.slots,
+        "blacklistCount": settings.custom_blacklist.len()
+    });
+    (
+        false,
+        serde_json::to_string_pretty(&summary).unwrap_or_else(|_| summary.to_string()),
+    )
+}
+
+fn tool_list_deliveries(args: &Value) -> (bool, String) {
+    let keyword = args
+        .get("keyword")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    let platform = args
+        .get("platform")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let stage = args
+        .get("stage")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let limit = args
+        .get("limit")
+        .and_then(Value::as_u64)
+        .unwrap_or(30)
+        .clamp(1, 200) as usize;
+    let include_jd = args
+        .get("includeJd")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    let settings = AppSettings::load_from(&AppSettings::default_file_path());
+    let ledger = DeliveryLedger::default_app_ledger();
+    let snap = ledger.snapshot(&settings, None);
+
+    let items: Vec<Value> = snap
+        .recent_records
+        .into_iter()
+        .filter(|r| platform.is_empty() || r.platform == platform)
+        .filter(|r| {
+            let st = if r.stage.is_empty() { "已投递" } else { &r.stage };
+            stage.is_empty() || st == stage
+        })
+        .filter(|r| {
+            if keyword.is_empty() {
+                return true;
+            }
+            let hay = format!("{} {} {}", r.company, r.job_title, r.last_hr_reply).to_lowercase();
+            hay.contains(&keyword)
+        })
+        .take(limit)
+        .map(|r| {
+            let mut obj = json!({
+                "date": r.date,
+                "timestampMs": r.timestamp_ms,
+                "platform": r.platform,
+                "company": r.company,
+                "jobTitle": r.job_title,
+                "salary": r.salary,
+                "stage": if r.stage.is_empty() { "已投递" } else { &r.stage },
+                "lastHrReply": r.last_hr_reply,
+                "greeting": r.greeting
+            });
+            if include_jd {
+                obj["jobDesc"] = Value::String(r.job_desc);
+            }
+            obj
+        })
+        .collect();
+
+    let payload = json!({
+        "count": items.len(),
+        "items": items
+    });
+    (
+        false,
+        serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string()),
+    )
+}
+
+fn tool_update_stage(args: &Value) -> (bool, String) {
+    let stage = args
+        .get("stage")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if stage.is_empty() {
+        return (true, "缺少 stage 参数".to_string());
+    }
+    let ledger = DeliveryLedger::default_app_ledger();
+    if let Some(ts) = args.get("timestampMs").and_then(Value::as_u64) {
+        ledger.update_record_stage_by_ts(ts, stage);
+        return (false, format!("✅ 已将记录 {ts} 的跟进阶段更新为「{stage}」"));
+    }
+    let company = args
+        .get("company")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let job_title = args
+        .get("jobTitle")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let hr_note = args
+        .get("hrNote")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if company.is_empty() && job_title.is_empty() {
+        return (
+            true,
+            "请提供 timestampMs，或提供 company / jobTitle 以匹配记录".to_string(),
+        );
+    }
+    ledger.update_stage_from_hr_chat("", company, job_title, stage, hr_note);
+    (
+        false,
+        format!("✅ 已将「{company} {job_title}」更新为「{stage}」"),
+    )
+}
+
+fn tool_get_jd_trends() -> (bool, String) {
+    let ledger = DeliveryLedger::default_app_ledger();
+    let (total, brief) = ledger.build_aggregated_jd_brief();
+    if total == 0 {
+        return (false, "当前台账暂无已投递记录，先在 JobPilot 中投递岗位后即可自动统计高频 JD 要求。".to_string());
+    }
+    (false, brief)
+}
+
+fn tool_get_resume() -> (bool, String) {
+    let storage = match ExtensionStorage::default_app_storage() {
+        Ok(s) => s,
+        Err(e) => return (true, format!("打开存储失败: {e}")),
+    };
+    let text = storage
+        .storage_get("local:base-resume", None)
+        .ok()
+        .and_then(|v| v.as_str().map(String::from))
+        .unwrap_or_default();
+    if text.trim().is_empty() {
+        (
+            false,
+            "当前 JobPilot 中尚未保存主简历，请先调用 jobpilot_save_resume 或在 JobPilot 的「AI / 高德」中心导入简历。".to_string(),
+        )
+    } else {
+        (false, text)
+    }
+}
+
+fn tool_save_resume(args: &Value) -> (bool, String) {
+    let text = args
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if text.chars().count() < 20 {
+        return (true, "简历内容过短（至少需要 20 字）".to_string());
+    }
+    let storage = match ExtensionStorage::default_app_storage() {
+        Ok(s) => s,
+        Err(e) => return (true, format!("打开存储失败: {e}")),
+    };
+    if let Err(e) = storage.storage_set("local:base-resume", Value::String(text.to_string())) {
+        return (true, format!("保存主简历失败: {e}"));
+    }
+    let _ = storage.flush();
+    (
+        false,
+        format!("✅ 已将最新主简历写入 JobPilot（共 {} 字），下次投递、AI 回复 HR 与 PDF 导出将立即生效。", text.chars().count()),
+    )
+}
+
+fn tool_export_resume_pdf(args: &Value) -> (bool, String) {
+    let mut text = args
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if text.is_empty() {
+        if let Ok(storage) = ExtensionStorage::default_app_storage() {
+            text = storage
+                .storage_get("local:base-resume", None)
+                .ok()
+                .and_then(|v| v.as_str().map(String::from))
+                .unwrap_or_default();
+        }
+    }
+    if text.trim().chars().count() < 20 {
+        return (true, "未找到可用主简历正文，请先传入 text 或保存主简历。".to_string());
+    }
+    let (html, default_name) = match render_plain_resume_to_a4_html(&text) {
+        Ok(v) => v,
+        Err(e) => return (true, format!("排版 HTML 失败: {e}")),
+    };
+    let dest = match args.get("outputPath").and_then(Value::as_str).map(str::trim) {
+        Some(p) if !p.is_empty() => PathBuf::from(p),
+        _ => dirs::download_dir()
+            .or_else(dirs::desktop_dir)
+            .unwrap_or_else(std::env::temp_dir)
+            .join(default_name),
+    };
+    match render_html_to_pdf_file(&html, &dest) {
+        Ok(()) => (
+            false,
+            format!("✅ A4 简历 PDF 已生成：{}", dest.display()),
+        ),
+        Err(e) => (true, format!("导出 PDF 失败: {e}")),
+    }
+}
+
+fn tool_manage_blacklist(args: &Value) -> (bool, String) {
+    let action = args
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or("list")
+        .trim();
+    let path = AppSettings::default_file_path();
+    let mut settings = AppSettings::load_from(&path);
+
+    match action {
+        "list" => (
+            false,
+            serde_json::to_string_pretty(&json!({
+                "count": settings.custom_blacklist.len(),
+                "items": settings.custom_blacklist
+            }))
+            .unwrap_or_default(),
+        ),
+        "add" => {
+            let items: Vec<String> = args
+                .get("items")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if items.is_empty() {
+                return (true, "请提供要添加的 items 数组".to_string());
+            }
+            for it in items {
+                if !settings.custom_blacklist.iter().any(|x| x == &it) {
+                    settings.custom_blacklist.push(it);
+                }
+            }
+            settings.save_to(&path);
+            (
+                false,
+                format!("✅ 黑名单已更新，当前共 {} 项。", settings.custom_blacklist.len()),
+            )
+        }
+        "remove" => {
+            let items: Vec<String> = args
+                .get("items")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
+            settings
+                .custom_blacklist
+                .retain(|x| !items.iter().any(|r| r == x));
+            settings.save_to(&path);
+            (
+                false,
+                format!("✅ 已移除指定项，当前黑名单共 {} 项。", settings.custom_blacklist.len()),
+            )
+        }
+        _ => (true, format!("不支持的 action: {action}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_mcp_initialize_and_tools_list() {
+        let init_req = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "protocolVersion": "2024-11-05" }
+        });
+        let init_resp = handle_mcp_request(&init_req).expect("initialize should respond");
+        assert_eq!(init_resp["id"], 1);
+        assert_eq!(init_resp["result"]["serverInfo"]["name"], "jobpilot");
+
+        let list_req = json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/list"
+        });
+        let list_resp = handle_mcp_request(&list_req).expect("tools/list should respond");
+        let tools = list_resp["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 8);
+        assert!(tools.iter().any(|t| t["name"] == "jobpilot_get_stats"));
+        assert!(tools.iter().any(|t| t["name"] == "jobpilot_save_resume"));
+
+        // Notification must return None
+        let notif = json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+        });
+        assert!(handle_mcp_request(&notif).is_none());
+    }
+}

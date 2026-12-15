@@ -19,6 +19,12 @@ fn main() {
     }));
 
     let args: Vec<String> = std::env::args().collect();
+
+    // Headless MCP Server mode (stdio JSON-RPC 2.0) for Antigravity / Codex / WorkBuddy / Cursor
+    if args.iter().any(|a| a == "--mcp") {
+        job_pilot::mcp_server::run_mcp_stdio_server();
+        return;
+    }
     let exe_name = args
         .first()
         .and_then(|p| std::path::Path::new(p).file_name())

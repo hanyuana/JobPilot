@@ -13,6 +13,7 @@ pub mod http_client;
 pub mod image_store;
 pub mod installer;
 pub mod logger;
+pub mod mcp_server;
 pub mod menu;
 pub mod multi_platform;
 pub mod notify;
