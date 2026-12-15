@@ -34,7 +34,7 @@ pub fn send_windows_notification(title: &str, message: &str) {
         };
 
         let safe_title = esc_xml(if title_owned.is_empty() {
-            "BossHelper"
+            "JobPilot"
         } else {
             &title_owned
         });

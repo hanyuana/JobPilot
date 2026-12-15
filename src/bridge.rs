@@ -86,6 +86,19 @@ pub enum IpcRequest {
         #[serde(default)]
         greeting: String,
     },
+    #[serde(rename = "delivery:update-stage")]
+    DeliveryUpdateStage {
+        #[serde(default)]
+        platform: String,
+        #[serde(default)]
+        company: String,
+        #[serde(rename = "jobTitle", default)]
+        job_title: String,
+        #[serde(default)]
+        stage: String,
+        #[serde(rename = "hrNote", default)]
+        hr_note: String,
+    },
     #[serde(rename = "boss:resume-synced")]
     ResumeSynced {
         ok: bool,

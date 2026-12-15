@@ -28,6 +28,11 @@ pub enum DashboardIpcMessage {
     RestoreBackup,
     OpenDataDir,
     CreateShortcut,
+    UpdateStage {
+        #[serde(rename = "timestampMs")]
+        timestamp_ms: u64,
+        stage: String,
+    },
     InterviewPrep {
         idx: usize,
         #[serde(default)]
@@ -272,9 +277,18 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
 
   <div class="card">
     <div class="sec-title" style="flex-wrap:wrap;gap:10px;">
-      <span>全部已投递公司台账 <span class="hint" id="rec-count" style="font-weight:400;margin-left:6px;"></span></span>
+      <span>全部已投递公司台账 · 求职漏斗 CRM <span class="hint" id="rec-count" style="font-weight:400;margin-left:6px;"></span></span>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-        <input type="text" id="rec-search" placeholder="搜索公司 / 岗位 / 日期..." style="border:1px solid #d2d2d7;border-radius:8px;padding:5px 10px;font-size:12.5px;width:190px;outline:none;">
+        <input type="text" id="rec-search" placeholder="搜索公司 / 岗位 / 日期..." style="border:1px solid #d2d2d7;border-radius:8px;padding:5px 10px;font-size:12.5px;width:170px;outline:none;">
+        <select id="rec-stage" style="border:1px solid #d2d2d7;border-radius:8px;padding:5px 8px;font-size:12.5px;background:#fff;outline:none;">
+          <option value="">全部阶段</option>
+          <option value="已投递">已投递</option>
+          <option value="HR已回">HR已回</option>
+          <option value="约面试">约面试</option>
+          <option value="面试中">面试中</option>
+          <option value="已拿Offer">已拿Offer</option>
+          <option value="已淘汰">已淘汰</option>
+        </select>
         <select id="rec-plat" style="border:1px solid #d2d2d7;border-radius:8px;padding:5px 8px;font-size:12.5px;background:#fff;outline:none;">
           <option value="">全部平台</option>
           <option value="BOSS 直聘">BOSS 直聘</option>
@@ -297,9 +311,10 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
         <button class="btn btn-primary" id="btn-export-csv" style="padding:5px 12px;font-size:12px;">📥 导出 Excel (CSV)</button>
       </div>
     </div>
-    <div style="max-height:360px;overflow-y:auto;">
+    <div id="funnel-bar" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;align-items:center;"></div>
+    <div style="max-height:380px;overflow-y:auto;">
       <table>
-        <thead><tr><th>时间</th><th>平台</th><th>公司名称</th><th>薪资</th><th>投递岗位</th></tr></thead>
+        <thead><tr><th>时间</th><th>平台</th><th>公司名称</th><th>薪资</th><th>跟进阶段</th><th>投递岗位</th></tr></thead>
         <tbody id="rec-body"></tbody>
       </table>
     </div>
@@ -416,6 +431,34 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
     var recs = snap.recentRecords || [];
     window.__BH_ALL_RECS__ = recs;
 
+    var fc = snap.funnelCounts || {};
+    var allN = snap.allTimeTotal || recs.length || 0;
+    var repliedN = (fc['HR已回'] || 0) + (fc['约面试'] || 0) + (fc['面试中'] || 0) + (fc['已拿Offer'] || 0);
+    var interviewN = (fc['约面试'] || 0) + (fc['面试中'] || 0) + (fc['已拿Offer'] || 0);
+    var replyRate = allN > 0 ? Math.round((repliedN / allN) * 100) : 0;
+    var stages = [
+      { k: '', label: '全部', n: allN, color: '#334155', bg: '#f1f5f9' },
+      { k: '已投递', label: '已投递', n: fc['已投递'] || 0, color: '#475569', bg: '#f8fafc' },
+      { k: 'HR已回', label: 'HR已回', n: fc['HR已回'] || 0, color: '#0284c7', bg: '#e0f2fe' },
+      { k: '约面试', label: '约面试', n: fc['约面试'] || 0, color: '#d97706', bg: '#fef3c7' },
+      { k: '面试中', label: '面试中', n: fc['面试中'] || 0, color: '#7c3aed', bg: '#ede9fe' },
+      { k: '已拿Offer', label: '已拿Offer', n: fc['已拿Offer'] || 0, color: '#15803d', bg: '#dcfce7' },
+      { k: '已淘汰', label: '已淘汰', n: fc['已淘汰'] || 0, color: '#94a3b8', bg: '#f1f5f9' }
+    ];
+    var fBar = document.getElementById('funnel-bar');
+    if (fBar) {
+      fBar.innerHTML = stages.map(function(s) {
+        return '<button type="button" class="btn" data-fstage="' + s.k + '" style="padding:4px 10px;font-size:12px;background:' + s.bg + ';color:' + s.color + ';border:1px solid rgba(0,0,0,0.06);">' + s.label + ' <b>' + s.n + '</b></button>';
+      }).join('') + '<span class="hint" style="margin-left:auto;">回复率 ' + replyRate + '% · 约面/进阶 ' + interviewN + ' 家</span>';
+      fBar.querySelectorAll('button[data-fstage]').forEach(function(b) {
+        b.onclick = function() {
+          var sel = document.getElementById('rec-stage');
+          if (sel) sel.value = b.getAttribute('data-fstage') || '';
+          renderRecordsTable();
+        };
+      });
+    }
+
     document.getElementById('jd-stat-hint').textContent = '已自动记录 ' + (snap.jdRecordedCount || 0) + ' 份岗位招聘要求 (JD)';
     var topReqs = snap.topRequirements || [];
     var chipsEl = document.getElementById('req-chips');
@@ -526,12 +569,15 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
     var recs = window.__BH_ALL_RECS__ || [];
     var q = (document.getElementById('rec-search').value || '').trim().toLowerCase();
     var plat = document.getElementById('rec-plat').value || '';
+    var stageFilter = (document.getElementById('rec-stage') && document.getElementById('rec-stage').value) || '';
     var dedup = document.getElementById('rec-dedup').checked;
 
     var filtered = recs.filter(function(r) {
       if (plat && r.platform !== plat) return false;
+      var st = r.stage || '已投递';
+      if (stageFilter && st !== stageFilter) return false;
       if (q) {
-        var hay = ((r.company || '') + ' ' + (r.jobTitle || '') + ' ' + (r.platform || '') + ' ' + (r.date || '')).toLowerCase();
+        var hay = ((r.company || '') + ' ' + (r.jobTitle || '') + ' ' + (r.platform || '') + ' ' + (r.date || '') + ' ' + st).toLowerCase();
         if (hay.indexOf(q) === -1) return false;
       }
       return true;
@@ -556,15 +602,23 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
     document.getElementById('rec-count').textContent = '（共 ' + filtered.length + ' 条）';
     var tbody = document.getElementById('rec-body');
     if (!filtered.length) {
-      tbody.innerHTML = '<tr><td colspan="5" class="empty">暂无匹配的投递记录</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="6" class="empty">暂无匹配的投递记录</td></tr>';
       return;
     }
     window.__BH_FILTERED_RECS__ = filtered;
+    var stageOpts = ['已投递', 'HR已回', '约面试', '面试中', '已拿Offer', '已淘汰'];
+    var stageColors = { '已投递': '#475569', 'HR已回': '#0284c7', '约面试': '#d97706', '面试中': '#7c3aed', '已拿Offer': '#15803d', '已淘汰': '#94a3b8' };
     tbody.innerHTML = filtered.map(function(r, idx) {
       var dt = r.timestampMs ? new Date(r.timestampMs).toLocaleTimeString('zh-CN', { hour12: false }) : '';
       var compCell = esc(r.company || '-') + (r._cnt && r._cnt > 1 ? ' <span class="badge">投递 ' + r._cnt + ' 次</span>' : '');
       var hasJd = r.jobDesc && r.jobDesc.trim().length > 0;
       var hasGreet = r.greeting && r.greeting.trim().length > 0;
+      var hasHrReply = r.lastHrReply && r.lastHrReply.trim().length > 0;
+      var curStage = r.stage || '已投递';
+      var stColor = stageColors[curStage] || '#475569';
+      var stageSelect = '<select data-stage-ts="' + (r.timestampMs || 0) + '" style="border:1px solid #d2d2d7;border-radius:6px;padding:2px 6px;font-size:11.5px;font-weight:600;color:' + stColor + ';background:#fff;outline:none;cursor:pointer;">' +
+        stageOpts.map(function(o) { return '<option value="' + o + '"' + (o === curStage ? ' selected' : '') + '>' + o + '</option>'; }).join('') +
+        '</select>' + (hasHrReply ? '<div style="font-size:11px;color:#64748b;margin-top:3px;max-width:160px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="' + esc(r.lastHrReply) + '">💬 ' + esc(r.lastHrReply) + '</div>' : '');
       var jobCell = esc(r.jobTitle || '-') +
         (hasGreet ? '<a class="jd-link" style="color:#0284c7;" data-greet="' + idx + '">💬 AI招呼语</a>' : '') +
         (hasJd ? '<a class="jd-link" data-jd="' + idx + '">查看要求</a>' : '') +
@@ -572,8 +626,16 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
         (hasGreet ? '<div class="jd-box" id="greet-box-' + idx + '" style="background:#f0f9ff;border:1px solid #bae6fd;">' + esc(r.greeting) + '<div style="margin-top:6px;"><button class="btn btn-ghost" style="padding:3px 8px;font-size:11.5px;" data-copy-greet="' + idx + '">📋 复制此招呼语</button></div></div>' : '') +
         (hasJd ? '<div class="jd-box" id="jd-box-' + idx + '">' + esc(r.jobDesc) + '</div>' : '') +
         '<div class="jd-box" id="prep-box-' + idx + '" style="background:#f5f3ff;border:1px solid #ddd6fe;"></div>';
-      return '<tr><td>' + esc(r.date + ' ' + dt) + '</td><td><span class="badge">' + esc(r.platform) + '</span></td><td>' + compCell + '</td><td style="color:#008f8f;font-weight:500;">' + esc(r.salary || '-') + '</td><td>' + jobCell + '</td></tr>';
+      return '<tr><td>' + esc(r.date + ' ' + dt) + '</td><td><span class="badge">' + esc(r.platform) + '</span></td><td>' + compCell + '</td><td style="color:#008f8f;font-weight:500;">' + esc(r.salary || '-') + '</td><td>' + stageSelect + '</td><td>' + jobCell + '</td></tr>';
     }).join('');
+    tbody.querySelectorAll('select[data-stage-ts]').forEach(function(sel) {
+      sel.onchange = function() {
+        var ts = parseInt(sel.getAttribute('data-stage-ts'), 10) || 0;
+        var val = sel.value || '已投递';
+        sel.style.color = stageColors[val] || '#475569';
+        if (ts > 0) post({ action: 'update_stage', timestampMs: ts, stage: val });
+      };
+    });
     tbody.querySelectorAll('.jd-link[data-greet]').forEach(function(a) {
       a.onclick = function() {
         var box = document.getElementById('greet-box-' + a.getAttribute('data-greet'));
@@ -624,6 +686,7 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
 
   document.getElementById('rec-search').addEventListener('input', renderRecordsTable);
   document.getElementById('rec-plat').addEventListener('change', renderRecordsTable);
+  document.getElementById('rec-stage').addEventListener('change', renderRecordsTable);
   document.getElementById('rec-dedup').addEventListener('change', renderRecordsTable);
   document.getElementById('btn-export-csv').onclick = function() { post({ action: 'export_csv' }); };
   document.getElementById('btn-copy-comp').onclick = function() {

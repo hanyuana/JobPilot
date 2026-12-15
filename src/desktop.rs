@@ -106,6 +106,13 @@ pub enum UserEvent {
         job_title: String,
         greeting: String,
     },
+    UpdateDeliveryStage {
+        platform: String,
+        company: String,
+        job_title: String,
+        stage: String,
+        hr_note: String,
+    },
     /// Triggers a scheduled low-frequency auto-delivery round on BOSS
     TriggerScheduledDelivery { max_per_run: u32 },
     /// Shows a non-intrusive update badge on the top Tab Bar
@@ -518,6 +525,23 @@ pub fn run_desktop_app() -> Result<()> {
                         let req_id_json = serde_json::to_string(&hr_req.request_id)
                             .unwrap_or_else(|_| "\"\"".to_string());
                         let res = execute_ai_hr_reply(&st, &client, &hr_req);
+                        if res.ok && res.need_attention {
+                            play_alert_beep();
+                            let who = if hr_req.company.trim().is_empty() {
+                                hr_req.hr_name.trim().to_string()
+                            } else {
+                                format!("{} · {}", hr_req.hr_name.trim(), hr_req.company.trim())
+                            };
+                            let preview: String = hr_req
+                                .messages
+                                .last()
+                                .map(|s| s.chars().take(60).collect())
+                                .unwrap_or_default();
+                            send_windows_notification(
+                                &format!("📌 JobPilot {}提醒", res.intent),
+                                &format!("{who}\n{preview}"),
+                            );
+                        }
                         let res_json = serde_json::to_string(&res).unwrap_or_else(|_| {
                             r#"{"ok":false,"action":"ignore","reply":"","intent":"错误","needAttention":false,"error":"序列化失败"}"#.to_string()
                         });
@@ -621,6 +645,21 @@ pub fn run_desktop_app() -> Result<()> {
                         company,
                         job_title,
                         greeting,
+                    });
+                }
+                IpcRequest::DeliveryUpdateStage {
+                    platform,
+                    company,
+                    job_title,
+                    stage,
+                    hr_note,
+                } => {
+                    let _ = ipc_proxy.send_event(UserEvent::UpdateDeliveryStage {
+                        platform,
+                        company,
+                        job_title,
+                        stage,
+                        hr_note,
                     });
                 }
                 IpcRequest::ResumeSynced { ok, text, error } => {
@@ -1376,6 +1415,20 @@ pub fn run_desktop_app() -> Result<()> {
                         ));
                     }
                 }
+                UserEvent::UpdateDeliveryStage {
+                    platform,
+                    company,
+                    job_title,
+                    stage,
+                    hr_note,
+                } => {
+                    ledger.update_stage_from_hr_chat(&platform, &company, &job_title, &stage, &hr_note);
+                    if platform_webviews.contains_key(&PlatformTab::Dashboard) {
+                        let _ = proxy.send_event(UserEvent::DashboardAction(
+                            DashboardIpcMessage::Refresh,
+                        ));
+                    }
+                }
                 UserEvent::TriggerScheduledDelivery { max_per_run } => {
                     send_windows_notification(
                         "⏰ JobPilot 定时投递已启动",
@@ -1607,6 +1660,15 @@ pub fn run_desktop_app() -> Result<()> {
                     }
                     DashboardIpcMessage::CreateShortcut => {
                         let _ = proxy.send_event(UserEvent::MenuAction(AppMenuAction::CreateDesktopShortcut));
+                    }
+                    DashboardIpcMessage::UpdateStage {
+                        timestamp_ms,
+                        stage,
+                    } => {
+                        ledger.update_record_stage_by_ts(timestamp_ms, &stage);
+                        let _ = proxy.send_event(UserEvent::DashboardAction(
+                            DashboardIpcMessage::Refresh,
+                        ));
                     }
                     DashboardIpcMessage::InterviewPrep {
                         idx,

@@ -210,6 +210,22 @@ impl AppSettings {
     }
 }
 
+fn default_stage() -> String {
+    "已投递".to_string()
+}
+
+pub fn stage_rank(stage: &str) -> u8 {
+    match stage.trim() {
+        "已投递" => 1,
+        "HR已回" => 2,
+        "约面试" => 3,
+        "面试中" => 4,
+        "已拿Offer" => 5,
+        "已淘汰" => 6,
+        _ => 1,
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeliveryRecord {
@@ -222,6 +238,10 @@ pub struct DeliveryRecord {
     pub job_desc: String,
     #[serde(default)]
     pub greeting: String,
+    #[serde(default = "default_stage")]
+    pub stage: String,
+    #[serde(default)]
+    pub last_hr_reply: String,
     pub date: String,
     pub timestamp_ms: u64,
 }
@@ -241,6 +261,8 @@ pub struct DashboardSnapshot {
     pub all_time_total: usize,
     pub jd_recorded_count: usize,
     pub today_by_platform: HashMap<String, usize>,
+    #[serde(default)]
+    pub funnel_counts: HashMap<String, usize>,
     pub applied_companies: Vec<String>,
     pub top_requirements: Vec<RequirementStat>,
     pub recent_records: Vec<DeliveryRecord>,
@@ -322,6 +344,8 @@ impl DeliveryLedger {
             salary: salary.trim().to_string(),
             job_desc: desc_clean,
             greeting: String::new(),
+            stage: default_stage(),
+            last_hr_reply: String::new(),
             date: today,
             timestamp_ms: ts,
         });
@@ -353,6 +377,52 @@ impl DeliveryLedger {
                     || (!t_norm.is_empty() && r.job_title.trim().to_lowercase() == t_norm))
         }) {
             rec.greeting = g.chars().take(600).collect();
+            self.persist_records(&guard);
+        }
+    }
+
+    pub fn update_record_stage_by_ts(&self, timestamp_ms: u64, stage: &str) {
+        let st = stage.trim();
+        if st.is_empty() {
+            return;
+        }
+        let mut guard = self.records.write();
+        if let Some(rec) = guard.iter_mut().rev().find(|r| r.timestamp_ms == timestamp_ms) {
+            rec.stage = st.to_string();
+            self.persist_records(&guard);
+        }
+    }
+
+    pub fn update_stage_from_hr_chat(
+        &self,
+        platform: &str,
+        company: &str,
+        job_title: &str,
+        new_stage: &str,
+        hr_note: &str,
+    ) {
+        let c_norm = Self::normalize_company(company);
+        let t_norm = job_title.trim().to_lowercase();
+        if c_norm.is_empty() && t_norm.is_empty() {
+            return;
+        }
+        let p_norm = platform.trim();
+        let mut guard = self.records.write();
+        if let Some(rec) = guard.iter_mut().rev().take(400).find(|r| {
+            (p_norm.is_empty() || r.platform == p_norm)
+                && ((!c_norm.is_empty()
+                    && (Self::normalize_company(&r.company) == c_norm
+                        || Self::normalize_company(&r.company).contains(&c_norm)
+                        || c_norm.contains(&Self::normalize_company(&r.company))))
+                    || (!t_norm.is_empty() && r.job_title.trim().to_lowercase() == t_norm))
+        }) {
+            let next = new_stage.trim();
+            if !next.is_empty() && stage_rank(next) >= stage_rank(&rec.stage) {
+                rec.stage = next.to_string();
+            }
+            if !hr_note.trim().is_empty() {
+                rec.last_hr_reply = hr_note.trim().chars().take(200).collect();
+            }
             self.persist_records(&guard);
         }
     }
@@ -448,7 +518,7 @@ impl DeliveryLedger {
 
     pub fn export_csv(&self, dest: &Path) -> std::io::Result<usize> {
         let guard = self.records.read();
-        let mut out = String::from("\u{FEFF}日期,时间,平台,公司名称,投递岗位,薪资范围,AI招呼语,招聘要求\r\n");
+        let mut out = String::from("\u{FEFF}日期,时间,平台,公司名称,投递岗位,薪资范围,跟进阶段,HR最新互动,AI招呼语,招聘要求\r\n");
         let csv_escape = |s: &str| -> String {
             if s.contains([',', '"', '\n', '\r']) {
                 format!("\"{}\"", s.replace('"', "\"\""))
@@ -461,13 +531,15 @@ impl DeliveryLedger {
                 .map(|dt| dt.with_timezone(&Local).format("%H:%M:%S").to_string())
                 .unwrap_or_default();
             out.push_str(&format!(
-                "{},{},{},{},{},{},{},{}\r\n",
+                "{},{},{},{},{},{},{},{},{},{}\r\n",
                 csv_escape(&r.date),
                 csv_escape(&time_str),
                 csv_escape(&r.platform),
                 csv_escape(&r.company),
                 csv_escape(&r.job_title),
                 csv_escape(&r.salary),
+                csv_escape(if r.stage.is_empty() { "已投递" } else { &r.stage }),
+                csv_escape(&r.last_hr_reply),
                 csv_escape(&r.greeting),
                 csv_escape(&r.job_desc),
             ));
@@ -504,6 +576,7 @@ impl DeliveryLedger {
         let today = Local::now().format("%Y-%m-%d").to_string();
         let guard = self.records.read();
         let mut today_by_platform: HashMap<String, usize> = HashMap::new();
+        let mut funnel_counts: HashMap<String, usize> = HashMap::new();
         let mut today_total = 0usize;
         let mut company_set = HashSet::new();
 
@@ -512,6 +585,12 @@ impl DeliveryLedger {
             if norm.chars().count() >= 2 {
                 company_set.insert(norm);
             }
+            let st_key = if r.stage.trim().is_empty() {
+                "已投递".to_string()
+            } else {
+                r.stage.trim().to_string()
+            };
+            *funnel_counts.entry(st_key).or_insert(0) += 1;
             if r.date == today {
                 today_total += 1;
                 *today_by_platform.entry(r.platform.clone()).or_insert(0) += 1;
@@ -530,6 +609,7 @@ impl DeliveryLedger {
             all_time_total: guard.len(),
             jd_recorded_count,
             today_by_platform,
+            funnel_counts,
             applied_companies,
             top_requirements,
             recent_records,
@@ -580,6 +660,16 @@ mod tests {
         assert_eq!(snap.today_by_platform.get("BOSS 直聘"), Some(&1));
         assert_eq!(snap.today_by_platform.get("猎聘"), Some(&1));
         assert!(snap.applied_companies.contains(&"示例科技".to_string()));
+
+        // Verify CRM stage progression & anti-downgrade guard
+        ledger.update_stage_from_hr_chat("BOSS 直聘", "示例科技", "", "HR已回", "方便发份简历吗");
+        ledger.update_stage_from_hr_chat("BOSS 直聘", "示例科技", "", "约面试", "周三下午两点面试");
+        // Lower stage should not downgrade an already advanced stage
+        ledger.update_stage_from_hr_chat("BOSS 直聘", "示例科技", "", "HR已回", "收到");
+        let snap2 = ledger.snapshot(&AppSettings::default(), None);
+        assert_eq!(snap2.funnel_counts.get("约面试"), Some(&1));
+        assert_eq!(snap2.funnel_counts.get("已投递"), Some(&1));
+
         let _ = fs::remove_file(&path);
     }
 }

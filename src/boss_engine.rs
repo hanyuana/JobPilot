@@ -2143,6 +2143,16 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       });
       saveHrLogs(logs);
       hrRenderLogs();
+
+      var autoStage = /约面试|面试/.test(intent) ? '约面试' : (/拒信|淘汰|不合适/.test(intent) ? '已淘汰' : 'HR已回');
+      postIpc({
+        kind: 'delivery:update-stage',
+        platform: 'BOSS 直聘',
+        company: ctx.company || '',
+        jobTitle: ctx.jobTitle || '',
+        stage: autoStage,
+        hrNote: '[' + intent + '] ' + ctx.lastHrText.slice(0, 80)
+      });
     } finally {
       hrBusy = false;
     }
