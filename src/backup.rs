@@ -52,6 +52,7 @@ pub fn export_backup_zip(app_data_dir: &Path, dest_zip: &Path) -> Result<()> {
     );
 
     let mut cmd = Command::new("powershell");
+    cmd.env("PSModulePath", r"C:\Windows\System32\WindowsPowerShell\v1.0\Modules");
     cmd.args([
         "-NoProfile",
         "-NonInteractive",
@@ -87,6 +88,7 @@ pub fn restore_backup_zip(src_zip: &Path, app_data_dir: &Path) -> Result<()> {
     let ps_script = format!("Expand-Archive -Path '{src_str}' -DestinationPath '{dest_str}' -Force");
 
     let mut cmd = Command::new("powershell");
+    cmd.env("PSModulePath", r"C:\Windows\System32\WindowsPowerShell\v1.0\Modules");
     cmd.args([
         "-NoProfile",
         "-NonInteractive",
