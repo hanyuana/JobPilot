@@ -7,12 +7,13 @@
 **3 MB 极速单文件桌面端 · 10 大求职平台并发保活 · 智能防误投 · 高德通勤筛选 · AI 简历优化 & 定制 A4 PDF**
 
 ![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust)
-![Version](https://img.shields.io/badge/Version-1.0.0-4F46E5)
+![Version](https://img.shields.io/badge/Version-1.2.0-4F46E5)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6?logo=windows)
 ![WebView2](https://img.shields.io/badge/Runtime-WebView2-06B6D4)
+![MCP](https://img.shields.io/badge/MCP-Antigravity%20%7C%20WorkBuddy%20%7C%20Codex-00BEBD)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
-**[📥 前往 Releases 直接下载 Windows 安装包 / 绿色单文件 (v1.0.0)](https://github.com/hanyuana/JobPilot/releases/latest)**
+**[📥 前往 Releases 直接下载 Windows 安装包 / 绿色单文件 (v1.2.0)](https://github.com/hanyuana/JobPilot/releases/latest)**
 
 </div>
 
@@ -52,11 +53,17 @@
 - **主简历一键读取与解析**：支持 **🔄 读取 BOSS 在线/附件简历** 与 **📂 本地导入 `.pdf` / `.docx` / `.txt` / `.md` 附件简历**（纯 Rust 原生解析）；
 - **高频 JD 统计 → AI 优化简历 & A4 PDF**：自动记录每次投递岗位的完整招聘要求（JD），统计高频技能排行，一键生成 **AI 简历差距诊断优化建议** 与 **高命中率 A4 PDF 简历**（严格基于真实经历，绝不虚构）。
 
-### 4. 「📊 总览与台账」· 跨平台去重 & 一键面试押题
+### 4. 「📊 总览与台账」· 求职漏斗 CRM & 一键面试押题
+- **求职漏斗 CRM（v1.2.0 新增）**：投递台账全面升级为状态流转漏斗（`已投递 → HR已回 → 约面试 → 面试中 → 已拿Offer / 已淘汰`），自动统计回复率与约面进阶数，支持按阶段筛选与导出 Excel (CSV)；
+- **🤖 BOSS 聊天页全自动回复 HR（v1.2.0 新增）**：定时巡检未读 HR 消息，结合个人 FAQ 与主简历自动真人语气回复、自动点击「发简历」、拒信自动静默不回；遇到**约面试/谈薪资**自动弹出 Windows 桌面通知并同步更新台账阶段；
 - **跨平台同公司自动去重**：任意平台投递过的公司，切到其他平台自动标出 `✓ 已投过` 并跳过；
-- **全量投递公司台账**：支持实时搜索、平台筛选、按公司去重、展开查看完整 JD、一键复制公司名、**📥 导出 Excel (CSV)**；
 - **台账一键「🎯 AI 面试押题」**：针对任意已投递公司，结合真实 JD + 主简历生成核心技术深挖题、项目追问预测与反问面试官建议；
 - **系统级特性**：全局老板键 **`Alt + Shift + B`**、系统托盘挂机、防系统休眠、验证码弹窗蜂鸣提醒、`.zip` 一键全量备份与恢复。
+
+### 5. 🔌 内置标准 MCP Server（一键接入反重力 / WorkBuddy / Codex / Cursor）
+`JobPilot.exe --mcp` 内置零依赖标准 MCP JSON-RPC 2.0 服务端与 **Antigravity MCP App 可视化工作台 UI**：
+- 下载压缩包解压后，直接运行根目录的 **`install-mcp.ps1`**（右键「使用 PowerShell 运行」），即可自动接入你电脑上的 **Antigravity（反重力左侧导航栏全屏工作台 + 侧边栏）**、**WorkBuddy（连接器 + `jobpilot` 技能）** 与 **Codex CLI**；
+- 在任意 AI Agent 对话框里即可直接查投递战果、更新面试阶段、结合高频 JD 精修主简历并写回、一键导出 A4 PDF 简历。
 
 ---
 

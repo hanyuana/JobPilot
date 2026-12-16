@@ -36,6 +36,7 @@ jobs:
           Copy-Item "target/release/job-pilot.exe" "release-assets/JobPilot-Setup-$ver.exe"
           Copy-Item "target/release/job-pilot.exe" "release-assets/JobPilot-$ver-win-x64/JobPilot.exe"
           Copy-Item "README.md" "release-assets/JobPilot-$ver-win-x64/README.md"
+          Copy-Item "install-mcp.ps1" "release-assets/JobPilot-$ver-win-x64/install-mcp.ps1"
           Compress-Archive -Path "release-assets/JobPilot-$ver-win-x64/*" -DestinationPath "release-assets/JobPilot-$ver-win-x64.zip" -Force
 
       - name: Publish GitHub Release
