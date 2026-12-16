@@ -100,6 +100,23 @@ pub const MCP_APP_WORKBENCH_HTML: &str = r#"<!DOCTYPE html>
     <div class="card"><div class="kpi-label">HR 回复率</div><div class="kpi-val" id="k-rate">-</div><div class="kpi-sub" id="k-iv">约面/进阶 - 家</div></div>
   </div>
 
+  <div class="card" style="padding:10px 14px;">
+    <div class="row" style="justify-content:space-between;">
+      <div class="row">
+        <b style="font-size:12.5px;">🎮 远程遥控 JobPilot 桌面端</b>
+        <button class="btn" id="btn-ctl-launch">🚀 启动/唤起桌面端</button>
+        <span style="color:var(--muted);font-size:12px;">本轮上限</span>
+        <input type="text" id="ctl-max" value="20" style="width:52px;padding:4px 7px;text-align:center;">
+        <button class="btn primary" id="btn-ctl-start">▶ 一键 BOSS 自动投递</button>
+        <button class="btn" id="btn-ctl-stop" style="color:#dc2626;border-color:rgba(220,38,38,0.3);">⏹ 停止投递</button>
+      </div>
+      <div class="row">
+        <button class="btn" id="btn-ctl-hr-on" style="color:#0d9488;border-color:rgba(13,148,136,0.35);">🤖 开启自动回 HR</button>
+        <button class="btn" id="btn-ctl-hr-off">⏸ 暂停回 HR</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Tab 1: CRM -->
   <div class="pane active" id="pane-crm">
     <div class="card" style="display:flex;flex-direction:column;gap:10px;">
@@ -354,6 +371,17 @@ pub const MCP_APP_WORKBENCH_HTML: &str = r#"<!DOCTYPE html>
   });
 
   document.getElementById('btn-refresh').onclick = reloadAll;
+  async function runControl(action) {
+    var maxN = parseInt(document.getElementById('ctl-max').value, 10) || 20;
+    setToast('正在下发遥控指令...');
+    var res = await callTool('jobpilot_control_app', { action: action, maxPerRun: maxN });
+    setToast(extractText(res) || '指令已发送');
+  }
+  document.getElementById('btn-ctl-launch').onclick = function() { runControl('launch'); };
+  document.getElementById('btn-ctl-start').onclick = function() { runControl('start_boss_delivery'); };
+  document.getElementById('btn-ctl-stop').onclick = function() { runControl('stop_boss_delivery'); };
+  document.getElementById('btn-ctl-hr-on').onclick = function() { runControl('start_hr_auto_reply'); };
+  document.getElementById('btn-ctl-hr-off').onclick = function() { runControl('stop_hr_auto_reply'); };
   document.getElementById('btn-search').onclick = refreshDeliveries;
   document.getElementById('q-search').onkeydown = function(e) { if (e.key === 'Enter') refreshDeliveries(); };
   document.getElementById('q-plat').onchange = refreshDeliveries;

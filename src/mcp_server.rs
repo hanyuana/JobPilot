@@ -1,10 +1,12 @@
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
+use std::process::Command;
 
 use serde_json::{json, Value};
 
 use crate::ai_proxy::render_plain_resume_to_a4_html;
 use crate::app_settings::{AppSettings, DeliveryLedger};
+use crate::backup::default_app_data_dir;
 use crate::mcp_app_ui::MCP_APP_WORKBENCH_HTML;
 use crate::pdf::render_html_to_pdf_file;
 use crate::storage::ExtensionStorage;
@@ -300,6 +302,25 @@ pub fn mcp_tool_definitions() -> Value {
                 },
                 "required": ["action"]
             }
+        },
+        {
+            "name": "jobpilot_control_app",
+            "description": "远程遥控本机 JobPilot 桌面端：启动/唤起窗口、一键开启 BOSS 自动投递（可设上限）、紧急停止投递、一键开启或暂停 BOSS 聊天页 AI 全自动回复 HR。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["launch", "start_boss_delivery", "stop_boss_delivery", "start_hr_auto_reply", "stop_hr_auto_reply"],
+                        "description": "控制指令：launch(启动/唤起桌面端)、start_boss_delivery(开始BOSS自动投递)、stop_boss_delivery(停止投递)、start_hr_auto_reply(开启自动回复HR)、stop_hr_auto_reply(暂停自动回复HR)"
+                    },
+                    "maxPerRun": {
+                        "type": "integer",
+                        "description": "start_boss_delivery 时本轮最多投递岗位数，默认 20，最大 120"
+                    }
+                },
+                "required": ["action"]
+            }
         }
     ])
 }
@@ -314,6 +335,7 @@ fn execute_mcp_tool(name: &str, args: &Value) -> (bool, String) {
         "jobpilot_save_resume" => tool_save_resume(args),
         "jobpilot_export_resume_pdf" => tool_export_resume_pdf(args),
         "jobpilot_manage_blacklist" => tool_manage_blacklist(args),
+        "jobpilot_control_app" => tool_control_app(args),
         _ => (true, format!("未知工具: {name}")),
     }
 }
@@ -702,6 +724,66 @@ fn tool_manage_blacklist(args: &Value) -> (bool, String) {
     }
 }
 
+fn tool_control_app(args: &Value) -> (bool, String) {
+    let action = args
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if !matches!(
+        action,
+        "launch"
+            | "start_boss_delivery"
+            | "stop_boss_delivery"
+            | "start_hr_auto_reply"
+            | "stop_hr_auto_reply"
+    ) {
+        return (true, format!("不支持的控制指令: {action}"));
+    }
+    let max_per_run = args
+        .get("maxPerRun")
+        .and_then(Value::as_u64)
+        .unwrap_or(20)
+        .clamp(1, 120);
+
+    let data_dir = default_app_data_dir();
+    let _ = std::fs::create_dir_all(&data_dir);
+    let cmd_path = data_dir.join("remote-cmd.json");
+    let payload = json!({
+        "id": chrono::Local::now().timestamp_millis(),
+        "action": action,
+        "maxPerRun": max_per_run
+    });
+    if let Err(e) = std::fs::write(&cmd_path, payload.to_string()) {
+        return (true, format!("写入远程控制指令失败: {e}"));
+    }
+
+    // Ensure JobPilot desktop app is running (SingleInstanceLock prevents duplicate windows)
+    if matches!(
+        action,
+        "launch" | "start_boss_delivery" | "start_hr_auto_reply"
+    ) {
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = Command::new(exe).spawn();
+        }
+    }
+
+    let msg = match action {
+        "launch" => "🚀 已启动/唤起 JobPilot 桌面端窗口。",
+        "start_boss_delivery" => {
+            return (
+                false,
+                format!("▶ 已下发远程指令：启动 JobPilot 并在 BOSS 直聘自动投递（本轮上限 {max_per_run} 个）。"),
+            )
+        }
+        "stop_boss_delivery" => "⏹ 已下发紧急停止投递指令。",
+        "start_hr_auto_reply" => "🤖 已下发远程指令：切换 BOSS 聊天页并开启 AI 全自动回复 HR。",
+        "stop_hr_auto_reply" => "⏸ 已下发指令：暂停 BOSS 自动回复 HR。",
+        _ => "✅ 指令已发送。",
+    };
+    (false, msg.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -725,8 +807,9 @@ mod tests {
         });
         let list_resp = handle_mcp_request(&list_req).expect("tools/list should respond");
         let tools = list_resp["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 9);
+        assert_eq!(tools.len(), 10);
         assert!(tools.iter().any(|t| t["name"] == "jobpilot_open_workbench"));
+        assert!(tools.iter().any(|t| t["name"] == "jobpilot_control_app"));
         assert!(tools.iter().any(|t| t["name"] == "jobpilot_get_stats"));
         assert!(tools.iter().any(|t| t["name"] == "jobpilot_save_resume"));
 

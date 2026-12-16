@@ -115,6 +115,8 @@ pub enum UserEvent {
     },
     /// Triggers a scheduled low-frequency auto-delivery round on BOSS
     TriggerScheduledDelivery { max_per_run: u32 },
+    /// Remote control command issued by JobPilot MCP Server / Antigravity Workbench
+    RemoteCommand { action: String, max_per_run: u32 },
     /// Shows a non-intrusive update badge on the top Tab Bar
     NotifyUpdateAvailable { tag: String, url: String },
     /// Dashboard panel IPC action
@@ -268,6 +270,31 @@ pub fn run_desktop_app() -> Result<()> {
                     let _ = sched_proxy.send_event(UserEvent::TriggerScheduledDelivery {
                         max_per_run: cfg.max_per_run.clamp(1, 100),
                     });
+                }
+            }
+        });
+    }
+
+    // Background remote-command file watcher for JobPilot MCP / Antigravity Workbench
+    {
+        let remote_proxy = proxy.clone();
+        thread::spawn(move || {
+            let cmd_path = default_app_data_dir().join("remote-cmd.json");
+            thread::sleep(Duration::from_secs(3));
+            loop {
+                thread::sleep(Duration::from_millis(1500));
+                if let Ok(raw) = std::fs::read_to_string(&cmd_path) {
+                    let _ = std::fs::remove_file(&cmd_path);
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                        let action = val["action"].as_str().unwrap_or("").trim().to_string();
+                        let max_per_run = val["maxPerRun"].as_u64().unwrap_or(20).clamp(1, 120) as u32;
+                        if !action.is_empty() {
+                            let _ = remote_proxy.send_event(UserEvent::RemoteCommand {
+                                action,
+                                max_per_run,
+                            });
+                        }
+                    }
                 }
             }
         });
@@ -1439,6 +1466,43 @@ pub fn run_desktop_app() -> Result<()> {
                     );
                     let _ = proxy.send_event(UserEvent::EvaluateMainJs(js));
                 }
+                UserEvent::RemoteCommand {
+                    action,
+                    max_per_run,
+                } => match action.as_str() {
+                    "show_window" | "launch" => {
+                        restore_and_focus_window(&main_window);
+                    }
+                    "start_boss_delivery" => {
+                        let _ = proxy.send_event(UserEvent::SwitchTab(PlatformTab::Boss));
+                        send_windows_notification(
+                            "🚀 JobPilot 远程投递已启动",
+                            &format!("正在 BOSS 直聘自动投递（本轮上限 {max_per_run} 个）"),
+                        );
+                        let js = format!(
+                            "window.__BH_START_SCHEDULED_RUN__ && window.__BH_START_SCHEDULED_RUN__({max_per_run});"
+                        );
+                        let _ = proxy.send_event(UserEvent::EvaluateMainJs(js));
+                    }
+                    "stop_boss_delivery" => {
+                        let js = "window.__BH_STOP_BOSS_RUN__ && window.__BH_STOP_BOSS_RUN__();".to_string();
+                        let _ = proxy.send_event(UserEvent::EvaluateMainJs(js));
+                    }
+                    "start_hr_auto_reply" => {
+                        let _ = proxy.send_event(UserEvent::SwitchTab(PlatformTab::Boss));
+                        send_windows_notification(
+                            "🤖 JobPilot AI 自动回复 HR 已开启",
+                            "已切换到 BOSS 聊天页并开启未读消息自动巡检。",
+                        );
+                        let js = "window.__BH_SET_HR_AUTO_REPLY__ && window.__BH_SET_HR_AUTO_REPLY__(true);".to_string();
+                        let _ = proxy.send_event(UserEvent::EvaluateMainJs(js));
+                    }
+                    "stop_hr_auto_reply" => {
+                        let js = "window.__BH_SET_HR_AUTO_REPLY__ && window.__BH_SET_HR_AUTO_REPLY__(false);".to_string();
+                        let _ = proxy.send_event(UserEvent::EvaluateMainJs(js));
+                    }
+                    _ => {}
+                },
                 UserEvent::NotifyUpdateAvailable { tag, url } => {
                     let tag_json = serde_json::to_string(&tag).unwrap_or_else(|_| "\"\"".to_string());
                     let url_json = serde_json::to_string(&url).unwrap_or_else(|_| "\"\"".to_string());

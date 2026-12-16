@@ -1192,11 +1192,34 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     }
 
     window.__BH_START_SCHEDULED_RUN__ = function(maxPerRun) {
-      if (running || !isBossJobListPage()) return;
+      if (running) return;
+      if (!isBossJobListPage()) {
+        localStorage.setItem('__BH_PENDING_AUTO_RUN__', String(Math.max(1, Number(maxPerRun) || 20)));
+        location.href = 'https://www.zhipin.com/web/geek/job';
+        return;
+      }
       scheduledCap = Math.max(1, Number(maxPerRun) || 20);
-      setLog('⏰ 定时投递已自动启动（本轮上限 ' + scheduledCap + ' 个）');
+      setLog('🚀 远程/定时投递已自动启动（本轮上限 ' + scheduledCap + ' 个）');
       runBtn.click();
     };
+
+    window.__BH_STOP_BOSS_RUN__ = function() {
+      if (running) {
+        stopFlag = true;
+        runBtn.textContent = '⏹ 正在停止...';
+        setLog('⏹ 已收到远程停止指令');
+      }
+    };
+
+    try {
+      var pendingAuto = parseInt(localStorage.getItem('__BH_PENDING_AUTO_RUN__') || '0', 10);
+      if (pendingAuto > 0 && isBossJobListPage()) {
+        localStorage.removeItem('__BH_PENDING_AUTO_RUN__');
+        setTimeout(function() {
+          if (!running) window.__BH_START_SCHEDULED_RUN__(pendingAuto);
+        }, 2500);
+      }
+    } catch (_) {}
 
     function updateStatPill() {
       var today = Math.max(runtimeCfg.todayCount || 0, sentCount);
@@ -2190,6 +2213,23 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       hrTimer = setInterval(hrAutoScanTick, 5500);
     }
   }
+
+  window.__BH_SET_HR_AUTO_REPLY__ = function(enable) {
+    hrCfg.enabled = !!enable;
+    saveHrCfg(hrCfg);
+    ensureHrLoop();
+    var btn = document.getElementById('bh-hr-toggle');
+    if (btn) {
+      btn.className = 'bh-hr-btn ' + (hrCfg.enabled ? 'on' : 'primary');
+      btn.textContent = hrCfg.enabled ? '⏹ 停止全自动回复' : '🤖 开启全自动回复 HR';
+    }
+    hrSetStatus(hrCfg.enabled ? '🟢 已通过远程遥控启动全自动巡检...' : '已通过远程遥控暂停自动回复');
+    if (hrCfg.enabled && !isBossChatPage()) {
+      location.href = 'https://www.zhipin.com/web/geek/chat';
+      return;
+    }
+    if (hrCfg.enabled) hrAutoScanTick();
+  };
 
   function mountChatAutoReplyBar() {
     if (!document.body) return;
