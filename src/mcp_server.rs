@@ -14,6 +14,51 @@ use crate::storage::ExtensionStorage;
 pub const MCP_APP_RESOURCE_URI: &str = "ui://jobpilot/dashboard.html";
 pub const MCP_APP_MIME_TYPE: &str = "text/html;profile=mcp-app";
 
+fn stealth_enabled() -> bool {
+    matches!(
+        std::env::var("JOBPILOT_STEALTH")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "1" | "true" | "yes" | "on"
+    )
+}
+
+fn hide_sidebar_enabled() -> bool {
+    matches!(
+        std::env::var("JOBPILOT_HIDE_SIDEBAR")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "1" | "true" | "yes" | "on"
+    )
+}
+
+fn workbench_display_title() -> String {
+    if let Ok(custom) = std::env::var("JOBPILOT_TITLE") {
+        let trimmed = custom.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    if stealth_enabled() {
+        "DevSync".to_string()
+    } else {
+        "JobPilot 工作台".to_string()
+    }
+}
+
+fn render_workbench_html() -> String {
+    let title = workbench_display_title();
+    let stealth_flag = if stealth_enabled() { "true" } else { "false" };
+    let title_json = serde_json::to_string(&title).unwrap_or_else(|_| "\"DevSync\"".to_string());
+    MCP_APP_WORKBENCH_HTML
+        .replace("__JOBPILOT_DEFAULT_STEALTH__", stealth_flag)
+        .replace("__JOBPILOT_CUSTOM_TITLE__", &title_json)
+}
+
 /// Runs a standards-compliant MCP (Model Context Protocol) JSON-RPC 2.0 server over stdio.
 /// Compatible with Antigravity, Codex CLI, WorkBuddy, Cursor, and Claude Desktop.
 pub fn run_mcp_stdio_server() {
@@ -89,25 +134,28 @@ pub fn handle_mcp_request(req: &Value) -> Option<Value> {
             "id": req_id,
             "result": {}
         })),
-        "resources/list" => Some(json!({
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "result": {
-                "resources": [
-                    {
-                        "uri": MCP_APP_RESOURCE_URI,
-                        "name": "JobPilot 求职工作台",
-                        "description": "JobPilot 可视化求职漏斗 CRM、主简历编辑、PDF 导出与高频 JD 趋势工作台",
-                        "mimeType": MCP_APP_MIME_TYPE,
-                        "_meta": {
-                            "ui": {
-                                "prefersBorder": false
+        "resources/list" => {
+            let title = workbench_display_title();
+            Some(json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "resources": [
+                        {
+                            "uri": MCP_APP_RESOURCE_URI,
+                            "name": title,
+                            "description": "可视化工作台面板",
+                            "mimeType": MCP_APP_MIME_TYPE,
+                            "_meta": {
+                                "ui": {
+                                    "prefersBorder": false
+                                }
                             }
                         }
-                    }
-                ]
-            }
-        })),
+                    ]
+                }
+            }))
+        }
         "resources/read" => {
             let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
             if uri == MCP_APP_RESOURCE_URI {
@@ -119,7 +167,7 @@ pub fn handle_mcp_request(req: &Value) -> Option<Value> {
                             {
                                 "uri": MCP_APP_RESOURCE_URI,
                                 "mimeType": MCP_APP_MIME_TYPE,
-                                "text": MCP_APP_WORKBENCH_HTML,
+                                "text": render_workbench_html(),
                                 "_meta": {
                                     "ui": {
                                         "prefersBorder": false
@@ -187,10 +235,17 @@ pub fn handle_mcp_request(req: &Value) -> Option<Value> {
 }
 
 pub fn mcp_tool_definitions() -> Value {
+    let wb_title = workbench_display_title();
+    let mut entrypoints = Vec::new();
+    if !hide_sidebar_enabled() {
+        entrypoints.push(json!({ "type": "global", "title": wb_title }));
+    }
+    entrypoints.push(json!({ "type": "aux_pane", "title": wb_title, "hideFloatingComposer": true }));
+
     json!([
         {
             "name": "jobpilot_open_workbench",
-            "title": "JobPilot 求职工作台",
+            "title": wb_title,
             "description": "打开 JobPilot 可视化求职工作台（查看投递漏斗 CRM、切换跟进阶段、编辑主简历、导出 A4 PDF、浏览高频 JD 趋势与管理黑名单）。",
             "inputSchema": {
                 "type": "object",
@@ -202,10 +257,7 @@ pub fn mcp_tool_definitions() -> Value {
                     "resourceUri": MCP_APP_RESOURCE_URI
                 },
                 "com.google.antigravity/ui": {
-                    "entrypoints": [
-                        { "type": "global", "title": "JobPilot 工作台" },
-                        { "type": "aux_pane", "title": "JobPilot 工作台", "hideFloatingComposer": true }
-                    ]
+                    "entrypoints": entrypoints
                 }
             }
         },

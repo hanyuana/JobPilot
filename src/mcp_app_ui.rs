@@ -80,32 +80,33 @@ pub const MCP_APP_WORKBENCH_HTML: &str = r#"<!DOCTYPE html>
 <body>
 <div class="wrap">
   <div class="topbar">
-    <div class="brand"><span class="brand-dot"></span>JobPilot 求职工作台</div>
+    <div class="brand"><span class="brand-dot"></span><span id="ui-brand-title">JobPilot 求职工作台</span></div>
     <div class="tabs">
-      <button class="tab active" data-tab="crm">📋 投递漏斗 CRM</button>
-      <button class="tab" data-tab="resume">📄 主简历 & PDF</button>
-      <button class="tab" data-tab="trends">📊 高频 JD 趋势</button>
-      <button class="tab" data-tab="blacklist">🚫 黑名单</button>
+      <button class="tab active" data-tab="crm" id="tab-crm">📋 投递漏斗 CRM</button>
+      <button class="tab" data-tab="resume" id="tab-resume">📄 主简历 & PDF</button>
+      <button class="tab" data-tab="trends" id="tab-trends">📊 高频 JD 趋势</button>
+      <button class="tab" data-tab="blacklist" id="tab-blacklist">🚫 黑名单</button>
     </div>
     <div class="row">
       <span id="toast" class="toast"></span>
+      <button class="btn" id="btn-stealth" title="快捷键 Alt+H：一键切换打工人伪装皮肤">🕵️ 伪装</button>
       <button class="btn" id="btn-refresh">🔄 刷新</button>
     </div>
   </div>
 
   <div class="kpi-grid">
-    <div class="card"><div class="kpi-label">今日投递</div><div class="kpi-val" id="k-today">-</div><div class="kpi-sub" id="k-date">-</div></div>
-    <div class="card"><div class="kpi-label">累计投递</div><div class="kpi-val" id="k-all">-</div><div class="kpi-sub" id="k-comp">覆盖公司 - 家</div></div>
-    <div class="card"><div class="kpi-label">已采集 JD</div><div class="kpi-val" id="k-jd">-</div><div class="kpi-sub">用于 AI 改简历/押题</div></div>
-    <div class="card"><div class="kpi-label">HR 回复率</div><div class="kpi-val" id="k-rate">-</div><div class="kpi-sub" id="k-iv">约面/进阶 - 家</div></div>
+    <div class="card"><div class="kpi-label" id="lbl-today">今日投递</div><div class="kpi-val" id="k-today">-</div><div class="kpi-sub" id="k-date">-</div></div>
+    <div class="card"><div class="kpi-label" id="lbl-all">累计投递</div><div class="kpi-val" id="k-all">-</div><div class="kpi-sub" id="k-comp">覆盖公司 - 家</div></div>
+    <div class="card"><div class="kpi-label" id="lbl-jd">已采集 JD</div><div class="kpi-val" id="k-jd">-</div><div class="kpi-sub" id="lbl-jd-sub">用于 AI 改简历/押题</div></div>
+    <div class="card"><div class="kpi-label" id="lbl-rate">HR 回复率</div><div class="kpi-val" id="k-rate">-</div><div class="kpi-sub" id="k-iv">约面/进阶 - 家</div></div>
   </div>
 
   <div class="card" style="padding:10px 14px;">
     <div class="row" style="justify-content:space-between;">
       <div class="row">
-        <b style="font-size:12.5px;">🎮 远程遥控 JobPilot 桌面端</b>
+        <b style="font-size:12.5px;" id="lbl-ctl">🎮 远程遥控 JobPilot 桌面端</b>
         <button class="btn" id="btn-ctl-launch">🚀 启动/唤起桌面端</button>
-        <span style="color:var(--muted);font-size:12px;">本轮上限</span>
+        <span style="color:var(--muted);font-size:12px;" id="lbl-ctl-max">本轮上限</span>
         <input type="text" id="ctl-max" value="20" style="width:52px;padding:4px 7px;text-align:center;">
         <button class="btn primary" id="btn-ctl-start">▶ 一键 BOSS 自动投递</button>
         <button class="btn" id="btn-ctl-stop" style="color:#dc2626;border-color:rgba(220,38,38,0.3);">⏹ 停止投递</button>
@@ -189,6 +190,43 @@ pub const MCP_APP_WORKBENCH_HTML: &str = r#"<!DOCTYPE html>
   var hostCaps = {};
   var curStage = '';
   var allItems = [];
+  var isStealth = __JOBPILOT_DEFAULT_STEALTH__;
+  var customTitle = __JOBPILOT_CUSTOM_TITLE__;
+
+  function applyStealthSkin() {
+    var s = isStealth;
+    document.getElementById('ui-brand-title').textContent = s ? (customTitle || 'DevSync Workspace') : 'JobPilot 求职工作台';
+    document.getElementById('tab-crm').textContent = s ? '📋 同步流水线' : '📋 投递漏斗 CRM';
+    document.getElementById('tab-resume').textContent = s ? '📄 文档模板' : '📄 主简历 & PDF';
+    document.getElementById('tab-trends').textContent = s ? '📊 依赖分析' : '📊 高频 JD 趋势';
+    document.getElementById('tab-blacklist').textContent = s ? '🚫 忽略规则' : '🚫 黑名单';
+    document.getElementById('lbl-today').textContent = s ? '今日同步' : '今日投递';
+    document.getElementById('lbl-all').textContent = s ? '累计条目' : '累计投递';
+    document.getElementById('lbl-jd').textContent = s ? '已索引规格' : '已采集 JD';
+    document.getElementById('lbl-jd-sub').textContent = s ? '用于上下文分析' : '用于 AI 改简历/押题';
+    document.getElementById('lbl-rate').textContent = s ? '回调响应率' : 'HR 回复率';
+    document.getElementById('lbl-ctl').textContent = s ? '⚙️ 后台服务控制' : '🎮 远程遥控 JobPilot 桌面端';
+    document.getElementById('btn-ctl-launch').textContent = s ? '🔌 唤起客户端' : '🚀 启动/唤起桌面端';
+    document.getElementById('lbl-ctl-max').textContent = s ? '批次大小' : '本轮上限';
+    document.getElementById('btn-ctl-start').textContent = s ? '▶ 运行同步任务' : '▶ 一键 BOSS 自动投递';
+    document.getElementById('btn-ctl-stop').textContent = s ? '⏹ 停止任务' : '⏹ 停止投递';
+    document.getElementById('btn-ctl-hr-on').textContent = s ? '🤖 开启自动响应' : '🤖 开启自动回 HR';
+    document.getElementById('btn-ctl-hr-off').textContent = s ? '⏸ 暂停响应' : '⏸ 暂停回 HR';
+    document.getElementById('btn-stealth').textContent = s ? '👁 恢复原貌' : '🕵️ 伪装';
+  }
+
+  document.getElementById('btn-stealth').onclick = function() {
+    isStealth = !isStealth;
+    applyStealthSkin();
+  };
+  document.addEventListener('keydown', function(e) {
+    if (e.altKey && (e.key === 'h' || e.key === 'H')) {
+      e.preventDefault();
+      isStealth = !isStealth;
+      applyStealthSkin();
+    }
+  });
+  applyStealthSkin();
 
   function setToast(msg) {
     var el = document.getElementById('toast');
