@@ -1,0 +1,7 @@
+{
+  "name": "jobpilot",
+  "displayName": "JobPilot 求职工作台",
+  "version": "1.2.0",
+  "description": "一体化 Antigravity 求职插件：内置投递与自动回复引擎，扫码登录一次即可在反重力内一键 BOSS 自动投递、AI 自动回复 HR、管理求职漏斗 CRM、精修主简历与导出 A4 PDF。",
+  "icon": "assets/logo.png"
+}

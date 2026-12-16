@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "workbench": {
+      "command": "${PLUGIN_ROOT}/bin/job-pilot.exe",
+      "args": [
+        "--mcp"
+      ]
+    }
+  }
+}

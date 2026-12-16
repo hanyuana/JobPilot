@@ -60,10 +60,10 @@
 - **台账一键「🎯 AI 面试押题」**：针对任意已投递公司，结合真实 JD + 主简历生成核心技术深挖题、项目追问预测与反问面试官建议；
 - **系统级特性**：全局老板键 **`Alt + Shift + B`**、系统托盘挂机、防系统休眠、验证码弹窗蜂鸣提醒、`.zip` 一键全量备份与恢复。
 
-### 5. 🔌 内置标准 MCP Server（一键接入反重力 / WorkBuddy / Codex / Cursor）
-`JobPilot.exe --mcp` 内置零依赖标准 MCP JSON-RPC 2.0 服务端与 **Antigravity MCP App 可视化工作台 UI**：
-- 下载压缩包解压后，直接运行根目录的 **`install-mcp.ps1`**（右键「使用 PowerShell 运行」），即可自动接入你电脑上的 **Antigravity（反重力左侧导航栏全屏工作台 + 侧边栏）**、**WorkBuddy（连接器 + `jobpilot` 技能）** 与 **Codex CLI**；
-- 在任意 AI Agent 对话框里即可直接查投递战果、更新面试阶段、结合高频 JD 精修主简历并写回、一键导出 A4 PDF 简历。
+### 5. 🔌 独立插件包 & 标准 MCP Server（反重力 / WorkBuddy / Codex / Cursor）
+Releases 同时提供**独立拆分、互不覆盖**的两种形态：
+- **桌面独立版**（`JobPilot-Portable-*.exe` / `JobPilot-Setup-*.exe` / `JobPilot-*-win-x64.zip`）：传统双击即用的原生桌面客户端，zip 内附带 **`install-mcp.ps1`** 可一键接入 WorkBuddy / Codex / 反重力；
+- **Antigravity 一体化插件包**（**`JobPilot-Antigravity-Plugin-*.zip`**）：专为反重力用户打造的开箱即用插件包（内置 `${PLUGIN_ROOT}/bin/job-pilot.exe` 引擎 + 图标 + 技能 + 可视化工作台 UI），**解压后双击 `一键安装到反重力.bat`** 即可在反重力左侧导航栏打开「JobPilot 工作台」，点击「启动/唤起桌面端」扫码登录 BOSS/猎聘/智联一次后，即可全程在反重力内一键远程投递、开启 AI 自动回复 HR、改简历、导出 A4 PDF 与做面试押题！
 
 ---
 

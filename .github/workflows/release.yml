@@ -39,6 +39,18 @@ jobs:
           Copy-Item "install-mcp.ps1" "release-assets/JobPilot-$ver-win-x64/install-mcp.ps1"
           Compress-Archive -Path "release-assets/JobPilot-$ver-win-x64/*" -DestinationPath "release-assets/JobPilot-$ver-win-x64.zip" -Force
 
+          # Standalone Antigravity (反重力) all-in-one plugin package (does not overwrite desktop exe releases)
+          $plugDir = "release-assets/JobPilot-Antigravity-Plugin-$ver"
+          New-Item -ItemType Directory -Force -Path "$plugDir/bin","$plugDir/assets","$plugDir/skills/jobpilot" | Out-Null
+          Copy-Item "plugins/antigravity-jobpilot/plugin.json" "$plugDir/plugin.json"
+          Copy-Item "plugins/antigravity-jobpilot/mcp_config.json" "$plugDir/mcp_config.json"
+          Copy-Item "plugins/antigravity-jobpilot/skills/jobpilot/SKILL.md" "$plugDir/skills/jobpilot/SKILL.md"
+          Copy-Item "plugins/antigravity-jobpilot/一键安装到反重力.bat" "$plugDir/一键安装到反重力.bat"
+          Copy-Item "plugins/antigravity-jobpilot/README.txt" "$plugDir/README.txt"
+          Copy-Item "assets/icon.png" "$plugDir/assets/logo.png"
+          Copy-Item "target/release/job-pilot.exe" "$plugDir/bin/job-pilot.exe"
+          Compress-Archive -Path "$plugDir/*" -DestinationPath "release-assets/JobPilot-Antigravity-Plugin-$ver.zip" -Force
+
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -47,4 +59,5 @@ jobs:
             release-assets/JobPilot-Portable-*.exe
             release-assets/JobPilot-Setup-*.exe
             release-assets/JobPilot-*-win-x64.zip
+            release-assets/JobPilot-Antigravity-Plugin-*.zip
           generate_release_notes: true
