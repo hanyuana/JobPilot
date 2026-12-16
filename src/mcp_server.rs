@@ -5,8 +5,12 @@ use serde_json::{json, Value};
 
 use crate::ai_proxy::render_plain_resume_to_a4_html;
 use crate::app_settings::{AppSettings, DeliveryLedger};
+use crate::mcp_app_ui::MCP_APP_WORKBENCH_HTML;
 use crate::pdf::render_html_to_pdf_file;
 use crate::storage::ExtensionStorage;
+
+pub const MCP_APP_RESOURCE_URI: &str = "ui://jobpilot/dashboard.html";
+pub const MCP_APP_MIME_TYPE: &str = "text/html;profile=mcp-app";
 
 /// Runs a standards-compliant MCP (Model Context Protocol) JSON-RPC 2.0 server over stdio.
 /// Compatible with Antigravity, Codex CLI, WorkBuddy, Cursor, and Claude Desktop.
@@ -68,7 +72,8 @@ pub fn handle_mcp_request(req: &Value) -> Option<Value> {
                 "result": {
                     "protocolVersion": client_ver,
                     "capabilities": {
-                        "tools": { "listChanged": false }
+                        "tools": { "listChanged": false },
+                        "resources": { "subscribe": false, "listChanged": false }
                     },
                     "serverInfo": {
                         "name": "jobpilot",
@@ -82,6 +87,57 @@ pub fn handle_mcp_request(req: &Value) -> Option<Value> {
             "id": req_id,
             "result": {}
         })),
+        "resources/list" => Some(json!({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "resources": [
+                    {
+                        "uri": MCP_APP_RESOURCE_URI,
+                        "name": "JobPilot 求职工作台",
+                        "description": "JobPilot 可视化求职漏斗 CRM、主简历编辑、PDF 导出与高频 JD 趋势工作台",
+                        "mimeType": MCP_APP_MIME_TYPE,
+                        "_meta": {
+                            "ui": {
+                                "prefersBorder": false
+                            }
+                        }
+                    }
+                ]
+            }
+        })),
+        "resources/read" => {
+            let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
+            if uri == MCP_APP_RESOURCE_URI {
+                Some(json!({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "contents": [
+                            {
+                                "uri": MCP_APP_RESOURCE_URI,
+                                "mimeType": MCP_APP_MIME_TYPE,
+                                "text": MCP_APP_WORKBENCH_HTML,
+                                "_meta": {
+                                    "ui": {
+                                        "prefersBorder": false
+                                    }
+                                }
+                            }
+                        ]
+                    }
+                }))
+            } else {
+                Some(json!({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {
+                        "code": -32602,
+                        "message": format!("Unknown resource URI: {uri}")
+                    }
+                }))
+            }
+        }
         "tools/list" => Some(json!({
             "jsonrpc": "2.0",
             "id": req_id,
@@ -95,6 +151,18 @@ pub fn handle_mcp_request(req: &Value) -> Option<Value> {
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
+            if name == "jobpilot_open_workbench" {
+                let (text, structured) = tool_open_workbench();
+                return Some(json!({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "content": [{ "type": "text", "text": text }],
+                        "structuredContent": structured,
+                        "isError": false
+                    }
+                }));
+            }
             let (is_error, text) = execute_mcp_tool(name, &args);
             Some(json!({
                 "jsonrpc": "2.0",
@@ -118,6 +186,27 @@ pub fn handle_mcp_request(req: &Value) -> Option<Value> {
 
 pub fn mcp_tool_definitions() -> Value {
     json!([
+        {
+            "name": "jobpilot_open_workbench",
+            "title": "JobPilot 求职工作台",
+            "description": "打开 JobPilot 可视化求职工作台（查看投递漏斗 CRM、切换跟进阶段、编辑主简历、导出 A4 PDF、浏览高频 JD 趋势与管理黑名单）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            },
+            "_meta": {
+                "ui": {
+                    "resourceUri": MCP_APP_RESOURCE_URI
+                },
+                "com.google.antigravity/ui": {
+                    "entrypoints": [
+                        { "type": "global", "title": "JobPilot 工作台" },
+                        { "type": "aux_pane", "title": "JobPilot 工作台", "hideFloatingComposer": true }
+                    ]
+                }
+            }
+        },
         {
             "name": "jobpilot_get_stats",
             "description": "获取 JobPilot 求职总览统计：今日投递数、累计投递数、各平台分布、求职漏斗 CRM 各阶段数量（已投递/HR已回/约面试/面试中/已拿Offer/已淘汰）与回复率。",
@@ -227,6 +316,77 @@ fn execute_mcp_tool(name: &str, args: &Value) -> (bool, String) {
         "jobpilot_manage_blacklist" => tool_manage_blacklist(args),
         _ => (true, format!("未知工具: {name}")),
     }
+}
+
+fn tool_open_workbench() -> (String, Value) {
+    let settings = AppSettings::load_from(&AppSettings::default_file_path());
+    let ledger = DeliveryLedger::default_app_ledger();
+    let snap = ledger.snapshot(&settings, None);
+
+    let replied: usize = ["HR已回", "约面试", "面试中", "已拿Offer"]
+        .iter()
+        .map(|k| snap.funnel_counts.get(*k).copied().unwrap_or(0))
+        .sum();
+    let reply_rate = if snap.all_time_total > 0 {
+        (replied * 100) / snap.all_time_total
+    } else {
+        0
+    };
+
+    let stats = json!({
+        "todayDate": snap.today_date,
+        "todayTotal": snap.today_total,
+        "allTimeTotal": snap.all_time_total,
+        "appliedCompanyCount": snap.applied_companies.len(),
+        "jdRecordedCount": snap.jd_recorded_count,
+        "todayByPlatform": snap.today_by_platform,
+        "funnelCounts": snap.funnel_counts,
+        "replyRatePercent": reply_rate
+    });
+
+    let deliveries: Vec<Value> = snap
+        .recent_records
+        .into_iter()
+        .take(80)
+        .map(|r| {
+            json!({
+                "date": r.date,
+                "timestampMs": r.timestamp_ms,
+                "platform": r.platform,
+                "company": r.company,
+                "jobTitle": r.job_title,
+                "salary": r.salary,
+                "stage": if r.stage.is_empty() { "已投递" } else { &r.stage },
+                "lastHrReply": r.last_hr_reply
+            })
+        })
+        .collect();
+
+    let (_, jd_trends) = ledger.build_aggregated_jd_brief();
+    let resume = ExtensionStorage::default_app_storage()
+        .ok()
+        .and_then(|st| st.storage_get("local:base-resume", None).ok())
+        .and_then(|v| v.as_str().map(String::from))
+        .unwrap_or_default();
+
+    let summary_text = format!(
+        "JobPilot 求职工作台已打开：今日投递 {} 家，累计 {} 条（覆盖 {} 家公司，已采集 {} 份 JD），HR 回复率 {}%。",
+        snap.today_total,
+        snap.all_time_total,
+        snap.applied_companies.len(),
+        snap.jd_recorded_count,
+        reply_rate
+    );
+
+    let structured = json!({
+        "stats": stats,
+        "deliveries": deliveries,
+        "jdTrends": jd_trends,
+        "resume": resume,
+        "blacklist": settings.custom_blacklist
+    });
+
+    (summary_text, structured)
 }
 
 fn tool_get_stats() -> (bool, String) {
@@ -565,9 +725,32 @@ mod tests {
         });
         let list_resp = handle_mcp_request(&list_req).expect("tools/list should respond");
         let tools = list_resp["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 8);
+        assert_eq!(tools.len(), 9);
+        assert!(tools.iter().any(|t| t["name"] == "jobpilot_open_workbench"));
         assert!(tools.iter().any(|t| t["name"] == "jobpilot_get_stats"));
         assert!(tools.iter().any(|t| t["name"] == "jobpilot_save_resume"));
+
+        // Verify MCP App resource list & read
+        let res_list = handle_mcp_request(&json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "resources/list"
+        }))
+        .expect("resources/list should respond");
+        assert_eq!(res_list["result"]["resources"][0]["uri"], MCP_APP_RESOURCE_URI);
+
+        let res_read = handle_mcp_request(&json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "resources/read",
+            "params": { "uri": MCP_APP_RESOURCE_URI }
+        }))
+        .expect("resources/read should respond");
+        assert_eq!(res_read["result"]["contents"][0]["mimeType"], MCP_APP_MIME_TYPE);
+        assert!(res_read["result"]["contents"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("JobPilot 求职工作台"));
 
         // Notification must return None
         let notif = json!({
