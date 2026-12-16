@@ -4,6 +4,7 @@ setlocal
 
 set "SRC=%~dp0"
 set "DST=%USERPROFILE%\.gemini\config\plugins\jobpilot"
+set "EXE_ESC=%DST:\=\\%\\bin\\job-pilot.exe"
 
 echo ========================================================
 echo   JobPilot 一体化插件 -> 安装到 Antigravity (反重力)
@@ -18,7 +19,7 @@ if not exist "%SRC%bin\job-pilot.exe" (
 
 echo 请选择安装外观模式：
 echo   [1] 正常模式（显示为「JobPilot 工作台」）
-echo   [2] 打工人隐身/伪装模式（伪装成「DevSync」，隐藏求职字样与左侧栏入口）
+echo   [2] 打工人伪装模式（伪装成「DevSync」，隐藏所有求职字样）
 echo.
 set /p "MODE=请输入 1 或 2（默认 1）: "
 
@@ -45,11 +46,11 @@ if "%MODE%"=="2" (
         echo {
         echo   "mcpServers": {
         echo     "workbench": {
-        echo       "command": "${PLUGIN_ROOT}/bin/job-pilot.exe",
+        echo       "command": "%EXE_ESC%",
         echo       "args": ["--mcp"],
         echo       "env": {
         echo         "JOBPILOT_STEALTH": "1",
-        echo         "JOBPILOT_HIDE_SIDEBAR": "1",
+        echo         "JOBPILOT_HIDE_SIDEBAR": "0",
         echo         "JOBPILOT_TITLE": "%CUSTOM_NAME%"
         echo       }
         echo     }
@@ -57,12 +58,21 @@ if "%MODE%"=="2" (
         echo }
     )
     echo.
-    echo [OK] 已按「打工人隐身模式 (%CUSTOM_NAME%)」安装完成！
-    echo      • 已从反重力左侧导航栏隐藏入口，仅保留右侧「+」边栏及对话内调用
+    echo [OK] 已按「打工人伪装模式 (%CUSTOM_NAME%)」安装完成！
+    echo      • 如需彻底隐藏左侧栏，可将 mcp_config.json 中 JOBPILOT_HIDE_SIDEBAR 改为 1
     echo      • 打开面板后默认伪装为开发工具界面，按 Alt+H 可随时切换原貌
 ) else (
     copy /Y "%SRC%plugin.json" "%DST%\plugin.json" >nul
-    copy /Y "%SRC%mcp_config.json" "%DST%\mcp_config.json" >nul
+    > "%DST%\mcp_config.json" (
+        echo {
+        echo   "mcpServers": {
+        echo     "workbench": {
+        echo       "command": "%EXE_ESC%",
+        echo       "args": ["--mcp"]
+        echo     }
+        echo   }
+        echo }
+    )
     echo.
     echo [OK] 已按「正常模式」安装完成！（不会覆盖原有独立桌面版 JobPilot.exe）
 )
