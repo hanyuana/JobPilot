@@ -104,15 +104,16 @@ pub const MCP_APP_WORKBENCH_HTML: &str = r#"<!DOCTYPE html>
   <div class="card" style="padding:10px 14px;">
     <div class="row" style="justify-content:space-between;">
       <div class="row">
-        <b style="font-size:12.5px;" id="lbl-ctl">🎮 远程遥控 JobPilot 桌面端</b>
-        <button class="btn" id="btn-ctl-launch">🚀 启动/唤起桌面端</button>
+        <b style="font-size:12.5px;" id="lbl-ctl">⚡ 插件内置静默引擎</b>
+        <span id="rt-badge" style="font-size:11.5px;color:var(--muted);background:var(--sub);padding:2px 8px;border-radius:999px;">待机中</span>
+        <button class="btn" id="btn-ctl-launch">📱 扫码登录</button>
         <span style="color:var(--muted);font-size:12px;" id="lbl-ctl-max">本轮上限</span>
         <input type="text" id="ctl-max" value="20" style="width:52px;padding:4px 7px;text-align:center;">
-        <button class="btn primary" id="btn-ctl-start">▶ 一键 BOSS 自动投递</button>
-        <button class="btn" id="btn-ctl-stop" style="color:#dc2626;border-color:rgba(220,38,38,0.3);">⏹ 停止投递</button>
+        <button class="btn primary" id="btn-ctl-start">▶ 后台静默投递</button>
+        <button class="btn" id="btn-ctl-stop" style="color:#dc2626;border-color:rgba(220,38,38,0.3);">⏹ 停止</button>
       </div>
       <div class="row">
-        <button class="btn" id="btn-ctl-hr-on" style="color:#0d9488;border-color:rgba(13,148,136,0.35);">🤖 开启自动回 HR</button>
+        <button class="btn" id="btn-ctl-hr-on" style="color:#0d9488;border-color:rgba(13,148,136,0.35);">🤖 后台自动回 HR</button>
         <button class="btn" id="btn-ctl-hr-off">⏸ 暂停回 HR</button>
       </div>
     </div>
@@ -205,12 +206,12 @@ pub const MCP_APP_WORKBENCH_HTML: &str = r#"<!DOCTYPE html>
     document.getElementById('lbl-jd').textContent = s ? '已索引规格' : '已采集 JD';
     document.getElementById('lbl-jd-sub').textContent = s ? '用于上下文分析' : '用于 AI 改简历/押题';
     document.getElementById('lbl-rate').textContent = s ? '回调响应率' : 'HR 回复率';
-    document.getElementById('lbl-ctl').textContent = s ? '⚙️ 后台服务控制' : '🎮 远程遥控 JobPilot 桌面端';
-    document.getElementById('btn-ctl-launch').textContent = s ? '🔌 唤起客户端' : '🚀 启动/唤起桌面端';
-    document.getElementById('lbl-ctl-max').textContent = s ? '批次大小' : '本轮上限';
-    document.getElementById('btn-ctl-start').textContent = s ? '▶ 运行同步任务' : '▶ 一键 BOSS 自动投递';
-    document.getElementById('btn-ctl-stop').textContent = s ? '⏹ 停止任务' : '⏹ 停止投递';
-    document.getElementById('btn-ctl-hr-on').textContent = s ? '🤖 开启自动响应' : '🤖 开启自动回 HR';
+    document.getElementById('lbl-ctl').textContent = s ? '⚙️ 后台静默引擎' : '⚡ 插件内置静默引擎';
+    document.getElementById('btn-ctl-launch').textContent = s ? '🔑 扫码授权' : '📱 扫码登录';
+    document.getElementById('lbl-ctl-max').textContent = s ? '批次上限' : '本轮上限';
+    document.getElementById('btn-ctl-start').textContent = s ? '▶ 后台静默同步' : '▶ 后台静默投递';
+    document.getElementById('btn-ctl-stop').textContent = s ? '⏹ 停止' : '⏹ 停止';
+    document.getElementById('btn-ctl-hr-on').textContent = s ? '🤖 后台自动响应' : '🤖 后台自动回 HR';
     document.getElementById('btn-ctl-hr-off').textContent = s ? '⏸ 暂停响应' : '⏸ 暂停回 HR';
     document.getElementById('btn-stealth').textContent = s ? '👁 恢复原貌' : '🕵️ 伪装';
   }
@@ -311,13 +312,22 @@ pub const MCP_APP_WORKBENCH_HTML: &str = r#"<!DOCTYPE html>
       renderTable(allItems);
     }
     if (typeof data.resume === 'string') {
-      document.getElementById('resume-box').value = data.resume;
+      var rBox = document.getElementById('resume-box');
+      if (document.activeElement !== rBox) rBox.value = data.resume;
     }
     if (typeof data.jdTrends === 'string') {
       document.getElementById('trends-box').textContent = data.jdTrends || '暂无 JD 数据';
     }
     if (Array.isArray(data.blacklist)) {
       renderBlacklist(data.blacklist);
+    }
+    if (data.runtimeStatus) {
+      var rt = data.runtimeStatus;
+      var badge = document.getElementById('rt-badge');
+      if (badge) {
+        var dot = (rt.state === 'delivering' || rt.state === 'hr_auto') ? '🟢 ' : '⚪ ';
+        badge.textContent = dot + (rt.detail || '待机中') + (rt.updatedAt ? (' · ' + rt.updatedAt) : '');
+      }
     }
   }
 
@@ -411,10 +421,18 @@ pub const MCP_APP_WORKBENCH_HTML: &str = r#"<!DOCTYPE html>
   document.getElementById('btn-refresh').onclick = reloadAll;
   async function runControl(action) {
     var maxN = parseInt(document.getElementById('ctl-max').value, 10) || 20;
-    setToast('正在下发遥控指令...');
+    setToast('正在下发后台指令...');
     var res = await callTool('jobpilot_control_app', { action: action, maxPerRun: maxN });
     setToast(extractText(res) || '指令已发送');
+    setTimeout(reloadAll, 1800);
   }
+  setInterval(function() {
+    if (!document.hidden) {
+      callTool('jobpilot_open_workbench', {}).then(function(res) {
+        if (res && res.structuredContent) renderWorkbenchData(res.structuredContent);
+      }).catch(function() {});
+    }
+  }, 8000);
   document.getElementById('btn-ctl-launch').onclick = function() { runControl('launch'); };
   document.getElementById('btn-ctl-start').onclick = function() { runControl('start_boss_delivery'); };
   document.getElementById('btn-ctl-stop').onclick = function() { runControl('stop_boss_delivery'); };

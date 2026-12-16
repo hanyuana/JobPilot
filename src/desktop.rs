@@ -206,9 +206,32 @@ fn focus_verification_window(
     });
 }
 
+fn write_runtime_status(state: &str, detail: &str) {
+    let dir = default_app_data_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let payload = serde_json::json!({
+        "state": state,
+        "detail": detail,
+        "updatedAt": chrono::Local::now().format("%H:%M:%S").to_string()
+    });
+    let _ = std::fs::write(dir.join("runtime-status.json"), payload.to_string());
+}
+
 pub fn run_desktop_app() -> Result<()> {
+    run_desktop_app_with_options(false)
+}
+
+pub fn run_desktop_app_with_options(start_hidden: bool) -> Result<()> {
     let logger = RuntimeLogger::default_app_logger();
-    logger.log("app-starting", "BossHelper Rust desktop runtime initializing");
+    logger.log(
+        "app-starting",
+        if start_hidden {
+            "JobPilot silent hidden WebView2 runtime initializing"
+        } else {
+            "JobPilot Rust desktop runtime initializing"
+        },
+    );
+    write_runtime_status("ready", if start_hidden { "后台静默引擎已就绪" } else { "桌面引擎已就绪" });
 
     let mut app_settings = AppSettings::load_from(&AppSettings::default_file_path());
     set_prevent_sleep(app_settings.prevent_sleep);
@@ -374,6 +397,7 @@ pub fn run_desktop_app() -> Result<()> {
         .with_title("JobPilot")
         .with_inner_size(LogicalSize::new(saved_win_state.width, saved_win_state.height))
         .with_min_inner_size(LogicalSize::new(1024.0, 680.0))
+        .with_visible(!start_hidden)
         .with_window_icon(app_icon.clone())
         .build(&event_loop)
         .context("创建主窗口失败")?;
@@ -1472,12 +1496,13 @@ pub fn run_desktop_app() -> Result<()> {
                 } => match action.as_str() {
                     "show_window" | "launch" => {
                         restore_and_focus_window(&main_window);
+                        write_runtime_status("login", "已打开扫码登录窗口");
                     }
                     "start_boss_delivery" => {
                         let _ = proxy.send_event(UserEvent::SwitchTab(PlatformTab::Boss));
-                        send_windows_notification(
-                            "🚀 JobPilot 远程投递已启动",
-                            &format!("正在 BOSS 直聘自动投递（本轮上限 {max_per_run} 个）"),
+                        write_runtime_status(
+                            "delivering",
+                            &format!("后台静默投递中（上限 {max_per_run}）"),
                         );
                         let js = format!(
                             "window.__BH_START_SCHEDULED_RUN__ && window.__BH_START_SCHEDULED_RUN__({max_per_run});"
@@ -1485,19 +1510,18 @@ pub fn run_desktop_app() -> Result<()> {
                         let _ = proxy.send_event(UserEvent::EvaluateMainJs(js));
                     }
                     "stop_boss_delivery" => {
+                        write_runtime_status("idle", "已停止投递");
                         let js = "window.__BH_STOP_BOSS_RUN__ && window.__BH_STOP_BOSS_RUN__();".to_string();
                         let _ = proxy.send_event(UserEvent::EvaluateMainJs(js));
                     }
                     "start_hr_auto_reply" => {
                         let _ = proxy.send_event(UserEvent::SwitchTab(PlatformTab::Boss));
-                        send_windows_notification(
-                            "🤖 JobPilot AI 自动回复 HR 已开启",
-                            "已切换到 BOSS 聊天页并开启未读消息自动巡检。",
-                        );
+                        write_runtime_status("hr_auto", "后台自动回复 HR 巡检中");
                         let js = "window.__BH_SET_HR_AUTO_REPLY__ && window.__BH_SET_HR_AUTO_REPLY__(true);".to_string();
                         let _ = proxy.send_event(UserEvent::EvaluateMainJs(js));
                     }
                     "stop_hr_auto_reply" => {
+                        write_runtime_status("idle", "已暂停自动回复 HR");
                         let js = "window.__BH_SET_HR_AUTO_REPLY__ && window.__BH_SET_HR_AUTO_REPLY__(false);".to_string();
                         let _ = proxy.send_event(UserEvent::EvaluateMainJs(js));
                     }

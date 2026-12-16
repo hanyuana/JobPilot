@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use job_pilot::desktop::run_desktop_app;
+use job_pilot::desktop::run_desktop_app_with_options;
 use job_pilot::dialogs::show_message_box;
 use job_pilot::installer::{export_editable_extension_dir, install_application};
 use job_pilot::logger::RuntimeLogger;
@@ -89,7 +89,8 @@ fn main() {
         return;
     };
 
-    if let Err(err) = run_desktop_app() {
+    let start_hidden = args.iter().any(|a| a == "--hidden");
+    if let Err(err) = run_desktop_app_with_options(start_hidden) {
         let msg = format!("{err:#}");
         logger.log("startup-failed", &msg);
         show_message_box("JobPilot 启动失败", &msg, true);

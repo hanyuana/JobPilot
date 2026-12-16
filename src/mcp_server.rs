@@ -452,12 +452,18 @@ fn tool_open_workbench() -> (String, Value) {
         reply_rate
     );
 
+    let runtime_status: Value = std::fs::read_to_string(default_app_data_dir().join("runtime-status.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!({ "state": "idle", "detail": "后台引擎待机中", "updatedAt": "" }));
+
     let structured = json!({
         "stats": stats,
         "deliveries": deliveries,
         "jdTrends": jd_trends,
         "resume": resume,
-        "blacklist": settings.custom_blacklist
+        "blacklist": settings.custom_blacklist,
+        "runtimeStatus": runtime_status
     });
 
     (summary_text, structured)
@@ -810,27 +816,28 @@ fn tool_control_app(args: &Value) -> (bool, String) {
         return (true, format!("写入远程控制指令失败: {e}"));
     }
 
-    // Ensure JobPilot desktop app is running (SingleInstanceLock prevents duplicate windows)
-    if matches!(
-        action,
-        "launch" | "start_boss_delivery" | "start_hr_auto_reply"
-    ) {
-        if let Ok(exe) = std::env::current_exe() {
+    // Self-contained plugin engine:
+    // - `launch`: shows visible window for one-time QR login
+    // - `start_boss_delivery` / `start_hr_auto_reply`: spawns `--hidden` silent WebView2 daemon (no visible window!)
+    if let Ok(exe) = std::env::current_exe() {
+        if action == "launch" {
             let _ = Command::new(exe).spawn();
+        } else if matches!(action, "start_boss_delivery" | "start_hr_auto_reply") {
+            let _ = Command::new(exe).arg("--hidden").spawn();
         }
     }
 
     let msg = match action {
-        "launch" => "🚀 已启动/唤起 JobPilot 桌面端窗口。",
+        "launch" => "📱 已打开扫码登录窗口（扫完关闭即可缩回后台静默运行）。",
         "start_boss_delivery" => {
             return (
                 false,
-                format!("▶ 已下发远程指令：启动 JobPilot 并在 BOSS 直聘自动投递（本轮上限 {max_per_run} 个）。"),
+                format!("⚡ 已在后台静默启动无窗口 WebView2 投递（上限 {max_per_run} 个，不弹桌面窗口）。"),
             )
         }
-        "stop_boss_delivery" => "⏹ 已下发紧急停止投递指令。",
-        "start_hr_auto_reply" => "🤖 已下发远程指令：切换 BOSS 聊天页并开启 AI 全自动回复 HR。",
-        "stop_hr_auto_reply" => "⏸ 已下发指令：暂停 BOSS 自动回复 HR。",
+        "stop_boss_delivery" => "⏹ 已停止后台投递任务。",
+        "start_hr_auto_reply" => "🤖 已在后台静默开启 AI 自动回复 HR（不弹桌面窗口）。",
+        "stop_hr_auto_reply" => "⏸ 已暂停后台自动回复 HR。",
         _ => "✅ 指令已发送。",
     };
     (false, msg.to_string())
