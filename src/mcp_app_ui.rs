@@ -113,6 +113,7 @@ pub const MCP_APP_WORKBENCH_HTML: &str = r#"<!DOCTYPE html>
         <button class="btn" id="btn-ctl-stop" style="color:#dc2626;border-color:rgba(220,38,38,0.3);">⏹ 停止</button>
       </div>
       <div class="row">
+        <button class="btn primary" id="btn-ctl-both" style="background:#059669;border-color:#059669;">⚡ 双开(投递+回HR)</button>
         <button class="btn" id="btn-ctl-hr-on" style="color:#0d9488;border-color:rgba(13,148,136,0.35);">🤖 后台自动回 HR</button>
         <button class="btn" id="btn-ctl-hr-off">⏸ 暂停回 HR</button>
       </div>
@@ -211,6 +212,7 @@ pub const MCP_APP_WORKBENCH_HTML: &str = r#"<!DOCTYPE html>
     document.getElementById('lbl-ctl-max').textContent = s ? '批次上限' : '本轮上限';
     document.getElementById('btn-ctl-start').textContent = s ? '▶ 后台静默同步' : '▶ 后台静默投递';
     document.getElementById('btn-ctl-stop').textContent = s ? '⏹ 停止' : '⏹ 停止';
+    document.getElementById('btn-ctl-both').textContent = s ? '⚡ 并发同步+响应' : '⚡ 双开(投递+回HR)';
     document.getElementById('btn-ctl-hr-on').textContent = s ? '🤖 后台自动响应' : '🤖 后台自动回 HR';
     document.getElementById('btn-ctl-hr-off').textContent = s ? '⏸ 暂停响应' : '⏸ 暂停回 HR';
     document.getElementById('btn-stealth').textContent = s ? '👁 恢复原貌' : '🕵️ 伪装';
@@ -436,6 +438,7 @@ pub const MCP_APP_WORKBENCH_HTML: &str = r#"<!DOCTYPE html>
   document.getElementById('btn-ctl-launch').onclick = function() { runControl('launch'); };
   document.getElementById('btn-ctl-start').onclick = function() { runControl('start_boss_delivery'); };
   document.getElementById('btn-ctl-stop').onclick = function() { runControl('stop_boss_delivery'); };
+  document.getElementById('btn-ctl-both').onclick = function() { runControl('start_both'); };
   document.getElementById('btn-ctl-hr-on').onclick = function() { runControl('start_hr_auto_reply'); };
   document.getElementById('btn-ctl-hr-off').onclick = function() { runControl('stop_hr_auto_reply'); };
   document.getElementById('btn-search').onclick = refreshDeliveries;

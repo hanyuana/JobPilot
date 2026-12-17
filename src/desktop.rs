@@ -117,6 +117,8 @@ pub enum UserEvent {
     TriggerScheduledDelivery { max_per_run: u32 },
     /// Remote control command issued by JobPilot MCP Server / Antigravity Workbench
     RemoteCommand { action: String, max_per_run: u32 },
+    /// Lazily spawns/controls the dedicated concurrent BossChat WebView without interrupting Boss job delivery
+    EnsureBossChatAutoReply(bool),
     /// Shows a non-intrusive update badge on the top Tab Bar
     NotifyUpdateAvailable { tag: String, url: String },
     /// Dashboard panel IPC action
@@ -951,11 +953,16 @@ pub fn run_desktop_app_with_options(start_hidden: bool) -> Result<()> {
                                 &browser_args
                             };
 
+                            let tab_init_script = if target_tab == PlatformTab::BossChat {
+                                init_script.as_str()
+                            } else {
+                                MULTI_PLATFORM_HELPER_JS
+                            };
                             let builder = WebViewBuilder::new_with_web_context(target_ctx)
                                 .with_url(target_tab.home_url())
                                 .with_bounds(content_bounds(cur_width, cur_height))
                                 .with_devtools(true)
-                                .with_initialization_script(MULTI_PLATFORM_HELPER_JS)
+                                .with_initialization_script(tab_init_script)
                                 .with_ipc_handler(move |req| {
                                     let Ok(ipc_msg) = serde_json::from_str::<IpcRequest>(req.body()) else {
                                         return;
@@ -978,6 +985,55 @@ pub fn run_desktop_app_with_options(start_hidden: bool) -> Result<()> {
                                                     "window.__BOSS_HELPER_MULTI_AI_RESULT__ && window.__BOSS_HELPER_MULTI_AI_RESULT__({req_id_json}, {ok}, {text_json});"
                                                 );
                                                 let _ = proxy_clone.send_event(UserEvent::EvaluatePlatformJs(target_tab, js));
+                                            });
+                                        }
+                                        IpcRequest::AiReplyHr(hr_req) => {
+                                            let st = p_storage.clone();
+                                            let client = p_http.clone();
+                                            let proxy_clone = p_proxy.clone();
+                                            thread::spawn(move || {
+                                                let req_id_json = serde_json::to_string(&hr_req.request_id)
+                                                    .unwrap_or_else(|_| "\"\"".to_string());
+                                                let res = execute_ai_hr_reply(&st, &client, &hr_req);
+                                                if res.ok && res.need_attention {
+                                                    play_alert_beep();
+                                                    let who = if hr_req.company.trim().is_empty() {
+                                                        hr_req.hr_name.trim().to_string()
+                                                    } else {
+                                                        format!("{} · {}", hr_req.hr_name.trim(), hr_req.company.trim())
+                                                    };
+                                                    let preview: String = hr_req
+                                                        .messages
+                                                        .last()
+                                                        .map(|s| s.chars().take(60).collect())
+                                                        .unwrap_or_default();
+                                                    send_windows_notification(
+                                                        &format!("📌 JobPilot {}提醒", res.intent),
+                                                        &format!("{who}\n{preview}"),
+                                                    );
+                                                }
+                                                let res_json = serde_json::to_string(&res).unwrap_or_else(|_| {
+                                                    r#"{"ok":false,"action":"ignore","reply":"","intent":"错误","needAttention":false,"error":"序列化失败"}"#.to_string()
+                                                });
+                                                let js = format!(
+                                                    "window.__BH_NATIVE_CALLBACK__ && window.__BH_NATIVE_CALLBACK__({req_id_json}, {res_json});"
+                                                );
+                                                let _ = proxy_clone.send_event(UserEvent::EvaluatePlatformJs(target_tab, js));
+                                            });
+                                        }
+                                        IpcRequest::DeliveryUpdateStage {
+                                            platform,
+                                            company,
+                                            job_title,
+                                            stage,
+                                            hr_note,
+                                        } => {
+                                            let _ = p_proxy.send_event(UserEvent::UpdateDeliveryStage {
+                                                platform,
+                                                company,
+                                                job_title,
+                                                stage,
+                                                hr_note,
                                             });
                                         }
                                         IpcRequest::DeliveryRecord {
@@ -1515,18 +1571,124 @@ pub fn run_desktop_app_with_options(start_hidden: bool) -> Result<()> {
                         let _ = proxy.send_event(UserEvent::EvaluateMainJs(js));
                     }
                     "start_hr_auto_reply" => {
-                        let _ = proxy.send_event(UserEvent::SwitchTab(PlatformTab::Boss));
-                        write_runtime_status("hr_auto", "后台自动回复 HR 巡检中");
-                        let js = "window.__BH_SET_HR_AUTO_REPLY__ && window.__BH_SET_HR_AUTO_REPLY__(true);".to_string();
-                        let _ = proxy.send_event(UserEvent::EvaluateMainJs(js));
+                        write_runtime_status("hr_auto", "独立 BOSS 消息通道 · 后台自动回 HR 中");
+                        let _ = proxy.send_event(UserEvent::EnsureBossChatAutoReply(true));
                     }
                     "stop_hr_auto_reply" => {
                         write_runtime_status("idle", "已暂停自动回复 HR");
-                        let js = "window.__BH_SET_HR_AUTO_REPLY__ && window.__BH_SET_HR_AUTO_REPLY__(false);".to_string();
+                        let _ = proxy.send_event(UserEvent::EnsureBossChatAutoReply(false));
+                    }
+                    "start_both" => {
+                        write_runtime_status(
+                            "delivering",
+                            &format!("双开并发中：投递(上限 {max_per_run}) + 自动回 HR"),
+                        );
+                        let js = format!(
+                            "window.__BH_START_SCHEDULED_RUN__ && window.__BH_START_SCHEDULED_RUN__({max_per_run});"
+                        );
                         let _ = proxy.send_event(UserEvent::EvaluateMainJs(js));
+                        let _ = proxy.send_event(UserEvent::EnsureBossChatAutoReply(true));
                     }
                     _ => {}
                 },
+                UserEvent::EnsureBossChatAutoReply(enable) => {
+                    let was_created = platform_webviews.contains_key(&PlatformTab::BossChat);
+                    if !was_created && enable {
+                        let p_proxy = proxy.clone();
+                        let p_storage = storage.clone();
+                        let p_http = diag_http_client.clone();
+                        let builder = WebViewBuilder::new_with_web_context(&mut main_web_context)
+                            .with_url(PlatformTab::BossChat.home_url())
+                            .with_bounds(content_bounds(cur_width, cur_height))
+                            .with_visible(false)
+                            .with_devtools(true)
+                            .with_initialization_script(&init_script)
+                            .with_ipc_handler(move |req| {
+                                let Ok(ipc_msg) = serde_json::from_str::<IpcRequest>(req.body()) else {
+                                    return;
+                                };
+                                match ipc_msg {
+                                    IpcRequest::AiReplyHr(hr_req) => {
+                                        let st = p_storage.clone();
+                                        let client = p_http.clone();
+                                        let proxy_clone = p_proxy.clone();
+                                        thread::spawn(move || {
+                                            let req_id_json = serde_json::to_string(&hr_req.request_id)
+                                                .unwrap_or_else(|_| "\"\"".to_string());
+                                            let res = execute_ai_hr_reply(&st, &client, &hr_req);
+                                            if res.ok && res.need_attention {
+                                                play_alert_beep();
+                                                let who = if hr_req.company.trim().is_empty() {
+                                                    hr_req.hr_name.trim().to_string()
+                                                } else {
+                                                    format!("{} · {}", hr_req.hr_name.trim(), hr_req.company.trim())
+                                                };
+                                                let preview: String = hr_req
+                                                    .messages
+                                                    .last()
+                                                    .map(|s| s.chars().take(60).collect())
+                                                    .unwrap_or_default();
+                                                send_windows_notification(
+                                                    &format!("📌 JobPilot {}提醒", res.intent),
+                                                    &format!("{who}\n{preview}"),
+                                                );
+                                            }
+                                            let res_json = serde_json::to_string(&res).unwrap_or_else(|_| {
+                                                r#"{"ok":false,"action":"ignore","reply":"","intent":"错误","needAttention":false,"error":"序列化失败"}"#.to_string()
+                                            });
+                                            let js = format!(
+                                                "window.__BH_NATIVE_CALLBACK__ && window.__BH_NATIVE_CALLBACK__({req_id_json}, {res_json});"
+                                            );
+                                            let _ = proxy_clone.send_event(UserEvent::EvaluatePlatformJs(PlatformTab::BossChat, js));
+                                        });
+                                    }
+                                    IpcRequest::DeliveryUpdateStage {
+                                        platform,
+                                        company,
+                                        job_title,
+                                        stage,
+                                        hr_note,
+                                    } => {
+                                        let _ = p_proxy.send_event(UserEvent::UpdateDeliveryStage {
+                                            platform,
+                                            company,
+                                            job_title,
+                                            stage,
+                                            hr_note,
+                                        });
+                                    }
+                                    _ => {}
+                                }
+                            });
+                        #[cfg(target_os = "windows")]
+                        let builder = builder.with_additional_browser_args(&browser_args);
+                        if let Ok(wv) = builder.build_as_child(&main_window) {
+                            platform_webviews.insert(PlatformTab::BossChat, wv);
+                            let loaded: Vec<PlatformTab> = platform_webviews.keys().copied().collect();
+                            let sync_js = format_tab_sync_js(active_tab, &loaded);
+                            let _ = tab_bar_webview.evaluate_script(&sync_js);
+                            let delayed_proxy = proxy.clone();
+                            thread::spawn(move || {
+                                thread::sleep(Duration::from_secs(4));
+                                let _ = delayed_proxy.send_event(UserEvent::EvaluatePlatformJs(
+                                    PlatformTab::BossChat,
+                                    "window.__BH_SET_HR_AUTO_REPLY__ && window.__BH_SET_HR_AUTO_REPLY__(true);".to_string(),
+                                ));
+                            });
+                        }
+                    } else if platform_webviews.contains_key(&PlatformTab::BossChat) {
+                        let js = format!(
+                            "window.__BH_SET_HR_AUTO_REPLY__ && window.__BH_SET_HR_AUTO_REPLY__({});",
+                            if enable { "true" } else { "false" }
+                        );
+                        let _ = proxy.send_event(UserEvent::EvaluatePlatformJs(PlatformTab::BossChat, js));
+                    }
+                    if !enable {
+                        let _ = proxy.send_event(UserEvent::EvaluateMainJs(
+                            "window.__BH_SET_HR_AUTO_REPLY__ && window.__BH_SET_HR_AUTO_REPLY__(false);".to_string(),
+                        ));
+                    }
+                }
                 UserEvent::NotifyUpdateAvailable { tag, url } => {
                     let tag_json = serde_json::to_string(&tag).unwrap_or_else(|_| "\"\"".to_string());
                     let url_json = serde_json::to_string(&url).unwrap_or_else(|_| "\"\"".to_string());

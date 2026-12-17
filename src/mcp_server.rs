@@ -363,8 +363,8 @@ pub fn mcp_tool_definitions() -> Value {
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["launch", "start_boss_delivery", "stop_boss_delivery", "start_hr_auto_reply", "stop_hr_auto_reply"],
-                        "description": "控制指令：launch(启动/唤起桌面端)、start_boss_delivery(开始BOSS自动投递)、stop_boss_delivery(停止投递)、start_hr_auto_reply(开启自动回复HR)、stop_hr_auto_reply(暂停自动回复HR)"
+                        "enum": ["launch", "start_boss_delivery", "stop_boss_delivery", "start_hr_auto_reply", "stop_hr_auto_reply", "start_both"],
+                        "description": "控制指令：launch(扫码登录)、start_boss_delivery(静默投递)、stop_boss_delivery(停止投递)、start_hr_auto_reply(独立消息通道自动回HR)、stop_hr_auto_reply(暂停自动回HR)、start_both(一键双开：同时投递+自动回HR互不干扰)"
                     },
                     "maxPerRun": {
                         "type": "integer",
@@ -795,6 +795,7 @@ fn tool_control_app(args: &Value) -> (bool, String) {
             | "stop_boss_delivery"
             | "start_hr_auto_reply"
             | "stop_hr_auto_reply"
+            | "start_both"
     ) {
         return (true, format!("不支持的控制指令: {action}"));
     }
@@ -822,7 +823,10 @@ fn tool_control_app(args: &Value) -> (bool, String) {
     if let Ok(exe) = std::env::current_exe() {
         if action == "launch" {
             let _ = Command::new(exe).spawn();
-        } else if matches!(action, "start_boss_delivery" | "start_hr_auto_reply") {
+        } else if matches!(
+            action,
+            "start_boss_delivery" | "start_hr_auto_reply" | "start_both"
+        ) {
             let _ = Command::new(exe).arg("--hidden").spawn();
         }
     }
@@ -836,8 +840,14 @@ fn tool_control_app(args: &Value) -> (bool, String) {
             )
         }
         "stop_boss_delivery" => "⏹ 已停止后台投递任务。",
-        "start_hr_auto_reply" => "🤖 已在后台静默开启 AI 自动回复 HR（不弹桌面窗口）。",
+        "start_hr_auto_reply" => "🤖 已在独立 BOSS 消息通道静默开启 AI 自动回复 HR（绝不打断职位投递）。",
         "stop_hr_auto_reply" => "⏸ 已暂停后台自动回复 HR。",
+        "start_both" => {
+            return (
+                false,
+                format!("⚡ 已一键双开并发运行：BOSS 职位页静默投递（上限 {max_per_run} 个）+ 独立 BOSS 消息页后台自动回复 HR 与自动发简历，互不干扰！"),
+            )
+        }
         _ => "✅ 指令已发送。",
     };
     (false, msg.to_string())

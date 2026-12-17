@@ -13,6 +13,7 @@ pub const TAB_BAR_HEIGHT: f64 = 44.0;
 #[serde(rename_all = "lowercase")]
 pub enum PlatformTab {
     Boss,
+    BossChat,
     Liepin,
     Zhaopin,
     Maimai,
@@ -27,8 +28,9 @@ pub enum PlatformTab {
 }
 
 impl PlatformTab {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Boss,
+        Self::BossChat,
         Self::Liepin,
         Self::Zhaopin,
         Self::Maimai,
@@ -45,6 +47,7 @@ impl PlatformTab {
     pub fn id(self) -> &'static str {
         match self {
             Self::Boss => "boss",
+            Self::BossChat => "bosschat",
             Self::Liepin => "liepin",
             Self::Zhaopin => "zhaopin",
             Self::Maimai => "maimai",
@@ -62,6 +65,7 @@ impl PlatformTab {
     pub fn from_id(id: &str) -> Option<Self> {
         match id {
             "boss" => Some(Self::Boss),
+            "bosschat" => Some(Self::BossChat),
             "liepin" => Some(Self::Liepin),
             "zhaopin" => Some(Self::Zhaopin),
             "maimai" => Some(Self::Maimai),
@@ -80,6 +84,7 @@ impl PlatformTab {
     pub fn label(self) -> &'static str {
         match self {
             Self::Boss => "BOSS 直聘",
+            Self::BossChat => "BOSS消息",
             Self::Liepin => "猎聘",
             Self::Zhaopin => "智联招聘",
             Self::Maimai => "脉脉",
@@ -97,6 +102,7 @@ impl PlatformTab {
     pub fn window_title(self) -> &'static str {
         match self {
             Self::Boss => "JobPilot",
+            Self::BossChat => "JobPilot - BOSS 消息 (AI 自动回复)",
             Self::Liepin => "JobPilot - 猎聘",
             Self::Zhaopin => "JobPilot - 智联招聘",
             Self::Maimai => "JobPilot - 脉脉",
@@ -114,6 +120,7 @@ impl PlatformTab {
     pub fn home_url(self) -> &'static str {
         match self {
             Self::Boss => START_URL,
+            Self::BossChat => "https://www.zhipin.com/web/geek/chat",
             Self::Liepin => LIEPIN_URL,
             Self::Zhaopin => ZHAOPIN_URL,
             Self::Maimai => MAIMAI_URL,
@@ -247,6 +254,7 @@ pub const TAB_BAR_HTML: &str = r#"<!DOCTYPE html>
   <div class="bar">
     <div class="tabs" id="tabs">
       <button class="tab active loaded" data-tab="boss" style="--accent:#00bebd"><span class="dot"></span>BOSS 直聘</button>
+      <button class="tab" data-tab="bosschat" style="--accent:#10b981"><span class="dot"></span>💬 BOSS消息</button>
       <button class="tab" data-tab="liepin" style="--accent:#ff6600"><span class="dot"></span>猎聘</button>
       <button class="tab" data-tab="zhaopin" style="--accent:#2563eb"><span class="dot"></span>智联招聘</button>
       <button class="tab" data-tab="maimai" style="--accent:#0284c7"><span class="dot"></span>脉脉</button>
