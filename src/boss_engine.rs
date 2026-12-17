@@ -1899,12 +1899,36 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       } else {
         editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
       }
+      setTimeout(function() {
+        var remain = ((editor.value != null ? editor.value : editor.innerText) || '').trim();
+        if (remain && remain.indexOf(text.slice(0, 8)) !== -1) {
+          editor.focus();
+          editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+          editor.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+        }
+      }, 420);
     }, 220);
     return true;
   }
 
   function clickSendResumeInBossChat() {
-    var btns = Array.from(document.querySelectorAll('.chat-controls a,.chat-controls button,.message-controls a,.message-controls button,.toolbar-box a,.toolbar-box button,.operate-icon-item,.btn-resume,[class*="resume"]'));
+    // 1. 优先检查聊天记录中 HR 发来的「请求查看附件简历」卡片上的「同意」按钮
+    var cardBtns = Array.from(document.querySelectorAll('.chat-message button,.chat-message a,.chat-record button,.chat-record a,.im-list button,.im-list a,.message-card button,.message-card a'));
+    var agreeBtn = cardBtns.reverse().find(function(el) {
+      if (!el || el.offsetParent === null) return false;
+      var t = (el.textContent || '').trim();
+      if (!/^(同意|发送简历|立即发送)$/.test(t)) return false;
+      var card = el.closest('.message-item,li,[class*="card"],[class*="message"]');
+      var cardTxt = (card && card.textContent) || '';
+      return /简历|附件/.test(cardTxt);
+    });
+    if (agreeBtn) {
+      agreeBtn.click();
+      return true;
+    }
+
+    // 2. 再查找聊天输入框工具栏的「发简历」按钮
+    var btns = Array.from(document.querySelectorAll('.chat-controls a,.chat-controls button,.chat-controls span,.message-controls a,.message-controls button,.message-controls span,.toolbar-box a,.toolbar-box button,.operate-icon-item,.btn-resume,[class*="resume"]'));
     var target = btns.find(function(el) {
       if (!el || el.offsetParent === null) return false;
       var t = (el.textContent || el.getAttribute('title') || el.getAttribute('aria-label') || '').trim();
@@ -2002,22 +2026,35 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       }
     }
 
-    var msgNodes = Array.from(document.querySelectorAll('.chat-message .message-item,.chat-record li.message-item,.message-list .message-item,ul.im-list > li'));
+    var msgBox = document.querySelector('.chat-message,.chat-record .im-list,.message-list,ul.im-list');
+    var boxRect = msgBox ? msgBox.getBoundingClientRect() : null;
+    var boxCenter = boxRect ? (boxRect.left + boxRect.width / 2) : (window.innerWidth * 0.62);
+    var msgNodes = Array.from(document.querySelectorAll('.chat-message .message-item,.chat-message ul > li,.chat-record li.message-item,.message-list .message-item,ul.im-list > li'));
+    var seenNodes = new Set();
     var msgs = [];
     var lastSender = '';
     var lastHrText = '';
     for (var i = 0; i < msgNodes.length; i++) {
       var node = msgNodes[i];
+      if (seenNodes.has(node)) continue;
+      seenNodes.add(node);
       var cls = String(node.className || '');
       if (/item-system|message-time|time-wrap|system-msg/.test(cls)) continue;
-      var isSelf = /item-myself|message-myself|myself/.test(cls) || !!node.querySelector('.item-myself,.message-myself');
-      var isFriend = /item-friend|message-friend|friend/.test(cls) || !!node.querySelector('.item-friend,.message-friend');
-      if (!isSelf && !isFriend) continue;
-      var txtNode = node.querySelector('.text,.message-text,.msg-text,.chat-text,.resume-card,.card-content') || node;
+      var isSelf = /item-myself|message-myself|myself|self/.test(cls) || !!node.querySelector('.item-myself,.message-myself,.myself');
+      var isFriend = /item-friend|message-friend|friend|other/.test(cls) || !!node.querySelector('.item-friend,.message-friend,.friend');
+      var txtNode = node.querySelector('.text,.message-text,.msg-text,.chat-text,.resume-card,.card-content,.message-card') || node;
+      if (!isSelf && !isFriend) {
+        var r = txtNode.getBoundingClientRect();
+        if (r.width < 10 || r.height < 10) continue;
+        var mid = r.left + r.width / 2;
+        if (mid > boxCenter + 30) isSelf = true;
+        else if (mid < boxCenter - 30) isFriend = true;
+        else continue;
+      }
       var rawTxt = (txtNode.innerText || txtNode.textContent || '').replace(/\s+/g, ' ').trim();
       rawTxt = rawTxt.replace(/^(已读|送达)\s*/, '').replace(/\s*(已读|送达)$/, '').trim();
       if (!rawTxt || rawTxt.length > 500) continue;
-      if (/你与该职位竞争者PK情况|查看详细分析/.test(rawTxt)) continue;
+      if (/你与该职位竞争者PK情况|查看详细分析|^(\d{1,2}:\d{2}|昨天|星期)/.test(rawTxt)) continue;
       if (isSelf) {
         msgs.push('我: ' + rawTxt);
         lastSender = 'self';
@@ -2040,21 +2077,26 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
   }
 
   function findUnreadBossContact() {
-    var items = Array.from(document.querySelectorAll('.user-list .friend-content,.user-list .geek-item,.user-list li[role="listitem"],.chat-user .friend-content,.friend-list .friend-item'));
+    var items = Array.from(document.querySelectorAll('.user-list .friend-content,.user-list .geek-item,.user-list li[role="listitem"],.user-list li,.chat-user .friend-content,.friend-list .friend-item'));
+    var scanned = 0;
     for (var i = 0; i < items.length; i++) {
       var el = items[i];
       if (!el || el.offsetParent === null) continue;
-      var badge = el.querySelector('.notice-badge,.badge-count,.unread-count,.red-dot,.badge');
+      scanned++;
+      var badge = el.querySelector('.notice-badge,.badge-count,.unread-count,.red-dot,.badge,[class*="notice-badge"],[class*="unread"],[class*="badge-count"]');
       if (!badge) continue;
       var bStyle = window.getComputedStyle ? window.getComputedStyle(badge) : null;
-      if (bStyle && (bStyle.display === 'none' || bStyle.visibility === 'hidden')) continue;
+      if (bStyle && (bStyle.display === 'none' || bStyle.visibility === 'hidden' || bStyle.opacity === '0')) continue;
+      var bRect = badge.getBoundingClientRect();
+      if (bRect.width < 4 || bRect.height < 4) continue;
       var bTxt = (badge.textContent || '').trim();
       if (bTxt === '0') continue;
       var full = (el.textContent || '').trim();
       if (/BOSS直聘|直聘助手|小秘书|系统消息|系统通知|新职位推荐|防骗提醒/.test(full)) continue;
-      return el;
+      var clickEl = el.querySelector('.friend-content,.geek-item,.figure') || el;
+      return { el: clickEl, label: full.split('\n')[0].slice(0, 18), scanned: scanned };
     }
-    return null;
+    return { el: null, label: '', scanned: scanned };
   }
 
   var hrCfg = loadHrCfg();
@@ -2195,12 +2237,15 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       }
     }
     // 2. 再扫描左侧未读红点联系人
-    var unreadEl = findUnreadBossContact();
-    if (unreadEl) {
-      hrSetStatus('🔔 发现未读 HR 消息，正在切换读取...');
-      unreadEl.click();
-      await new Promise(function(r) { setTimeout(r, 1400); });
+    var found = findUnreadBossContact();
+    if (found && found.el) {
+      hrSetStatus('🔔 发现未读：' + (found.label || 'HR') + '，正在切换读取...');
+      found.el.click();
+      await new Promise(function(r) { setTimeout(r, 1600); });
       await processCurrentChatAutoReply(false);
+    } else {
+      var nowT = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+      hrSetStatus('🟢 巡检中 ' + nowT + ' · 扫描 ' + (found ? found.scanned : 0) + ' 位联系人，暂无新未读');
     }
   }
 
