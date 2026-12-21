@@ -2,6 +2,7 @@ pub mod ai_center;
 pub mod ai_proxy;
 pub mod amap;
 pub mod app_settings;
+pub mod audit;
 pub mod backup;
 pub mod boss_engine;
 pub mod bridge;

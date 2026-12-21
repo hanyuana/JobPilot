@@ -26,6 +26,7 @@ use crate::ai_proxy::{
 };
 use crate::amap::{AmapCommuteRequest, AmapService};
 use crate::app_settings::{AppSettings, DeliveryLedger, ProxyMode, ScheduleConfig};
+use crate::audit::{AuditEvent, AuditLogger};
 use crate::backup::{
     default_app_data_dir, default_backup_filename, export_backup_zip, restore_backup_zip,
 };
@@ -238,6 +239,8 @@ pub fn run_desktop_app_with_options(start_hidden: bool) -> Result<()> {
     let mut app_settings = AppSettings::load_from(&AppSettings::default_file_path());
     set_prevent_sleep(app_settings.prevent_sleep);
     let ledger = DeliveryLedger::default_app_ledger();
+    let audit_logger = AuditLogger::default_app_audit_logger();
+    let ipc_audit = audit_logger.clone();
 
     let storage = ExtensionStorage::default_app_storage()
         .context("初始化本地存储失败")?;
@@ -764,6 +767,34 @@ pub fn run_desktop_app_with_options(start_hidden: bool) -> Result<()> {
                         },
                     );
                     let _ = ipc_proxy.send_event(UserEvent::EnsureBossChatAutoReply(enabled));
+                }
+                IpcRequest::AuditLog {
+                    platform,
+                    page_url,
+                    company,
+                    job_title,
+                    state_from,
+                    state_to,
+                    decision_reason,
+                    final_action,
+                    retry_count,
+                    error,
+                } => {
+                    ipc_audit.append(AuditEvent {
+                        timestamp: String::new(),
+                        timestamp_ms: 0,
+                        platform,
+                        page_url,
+                        company,
+                        job_title,
+                        state_from,
+                        state_to,
+                        decision_reason,
+                        final_action,
+                        retry_count,
+                        screenshot_path: String::new(),
+                        error,
+                    });
                 }
             }
         })
@@ -1781,6 +1812,33 @@ pub fn run_desktop_app_with_options(start_hidden: bool) -> Result<()> {
                                     Err(err) => show_message_box(
                                         "导出失败",
                                         &format!("导出 CSV 失败：{err}"),
+                                        true,
+                                    ),
+                                }
+                            }
+                        });
+                    }
+                    DashboardIpcMessage::ExportAuditCsv => {
+                        let audit_clone = audit_logger.clone();
+                        thread::spawn(move || {
+                            let default_name = format!(
+                                "JobPilot-全量审计日志-{}.csv",
+                                chrono::Local::now().format("%Y%m%d_%H%M")
+                            );
+                            if let Some(dest) = show_save_csv_dialog(&default_name) {
+                                match audit_clone.export_csv(&dest) {
+                                    Ok(count) => show_message_box(
+                                        "审计日志导出成功",
+                                        &format!(
+                                            "已导出 {} 条全量审计日志到：\n{}",
+                                            count,
+                                            dest.display()
+                                        ),
+                                        false,
+                                    ),
+                                    Err(err) => show_message_box(
+                                        "导出失败",
+                                        &format!("写入审计 CSV 失败：{err}"),
                                         true,
                                     ),
                                 }

@@ -10,6 +10,7 @@ pub enum DashboardIpcMessage {
     ClearToday,
     SwitchPlatform { tab: String },
     ExportCsv,
+    ExportAuditCsv,
     OptimizeResume {
         #[serde(rename = "baseResume", default)]
         base_resume: String,
@@ -308,6 +309,7 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
           <input type="checkbox" id="rec-dedup"> 按公司去重
         </label>
         <button class="btn btn-ghost" id="btn-copy-comp" style="padding:5px 10px;font-size:12px;">📋 复制公司名</button>
+        <button class="btn btn-ghost" id="btn-export-audit" style="padding:5px 10px;font-size:12px;">📜 导出审计日志</button>
         <button class="btn btn-primary" id="btn-export-csv" style="padding:5px 12px;font-size:12px;">📥 导出 Excel (CSV)</button>
       </div>
     </div>
@@ -689,6 +691,7 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
   document.getElementById('rec-stage').addEventListener('change', renderRecordsTable);
   document.getElementById('rec-dedup').addEventListener('change', renderRecordsTable);
   document.getElementById('btn-export-csv').onclick = function() { post({ action: 'export_csv' }); };
+  document.getElementById('btn-export-audit').onclick = function() { post({ action: 'export_audit_csv' }); };
   document.getElementById('btn-copy-comp').onclick = function() {
     var recs = window.__BH_ALL_RECS__ || [];
     var names = Array.from(new Set(recs.map(function(r) { return (r.company || '').trim(); }).filter(Boolean)));

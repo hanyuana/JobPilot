@@ -55,7 +55,8 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     aiModel: 'deepseek-chat',
     aiFilterEnable: false,
     aiCustomGreet: false,
-    aiMinScore: 70
+    aiMinScore: 70,
+    dryRunConfirm: false
   };
 
   function loadCfg() {
@@ -857,9 +858,50 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     });
   }
 
+  function auditLog(ev) {
+    postIpc({
+      kind: 'audit:log',
+      platform: ev.platform || 'BOSS 直聘',
+      pageUrl: location.href || '',
+      company: String(ev.company || ''),
+      jobTitle: String(ev.jobTitle || ''),
+      stateFrom: String(ev.stateFrom || ''),
+      stateTo: String(ev.stateTo || ''),
+      decisionReason: String(ev.decisionReason || ''),
+      finalAction: String(ev.finalAction || ''),
+      retryCount: Number(ev.retryCount || 0),
+      error: String(ev.error || '')
+    });
+  }
+
   function isBossJobListPage() {
     var p = (location.pathname || '').toLowerCase();
-    return p.indexOf('/web/geek/job') !== -1 || p.indexOf('/web/geek/search') !== -1;
+    return p.indexOf('/web/geek/job') !== -1 ||
+      p.indexOf('/web/geek/jobs') !== -1 ||
+      p.indexOf('/web/geek/search') !== -1 ||
+      /^\/c\d+/.test(p);
+  }
+
+  function mountBossGuideBar() {
+    if (!document.body) return;
+    var g = document.getElementById('bh-guide-bar');
+    if (isBossJobListPage() || isBossChatPage()) {
+      if (g) g.style.display = 'none';
+      return;
+    }
+    if (!g) {
+      g = document.createElement('div');
+      g.id = 'bh-guide-bar';
+      g.style.cssText = 'position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:2147483640;display:flex;align-items:center;gap:10px;padding:8px 14px;border-radius:12px;background:rgba(255,255,255,0.96);backdrop-filter:blur(16px);border:1px solid rgba(0,190,189,0.35);box-shadow:0 8px 24px rgba(15,23,42,0.16);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;font-size:12.5px;color:#0f172a;';
+      g.innerHTML = '<span style="font-weight:700;"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#00bebd;margin-right:6px;"></span>JobPilot</span>' +
+        '<span style="color:#475569;">当前不在职位列表页，无法直接显示投递按钮</span>' +
+        '<button type="button" id="bh-go-joblist" style="cursor:pointer;border:none;border-radius:8px;padding:5px 12px;background:#00bebd;color:#fff;font-weight:600;font-size:12px;">🚀 前往职位列表开始投递</button>';
+      document.body.appendChild(g);
+      g.querySelector('#bh-go-joblist').onclick = function() {
+        location.href = 'https://www.zhipin.com/web/geek/job-recommend';
+      };
+    }
+    g.style.display = 'flex';
   }
 
   function mountBossBar() {
@@ -925,7 +967,8 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         '<input type="text" id="bh-quick-city" class="bh-inp" style="width:76px;padding:4px 7px;" placeholder="城市: 北京" title="强制限制工作城市/地区（多个用逗号分隔，如 北京,上海；留空不限）">' +
         '<label class="bh-chk" title="启用全局 AI 打分筛选（在顶部「🤖 AI / 高德」中心配置模型）"><input type="checkbox" id="bh-quick-ai"> AI筛选</label>' +
         '<label class="bh-chk" title="投递后由 AI 结合 JD 与主简历生成专属破冰招呼语，自动发送并保存到台账"><input type="checkbox" id="bh-quick-greet"> AI招呼语</label>' +
-        '<label class="bh-chk" title="勾选后在后台静默并发巡检未读 HR 消息并自动回复，HR 索要简历时自动点「发简历」（不打断投递）"><input type="checkbox" id="bh-quick-hrauto"> 自动回HR</label>' +
+        '<label class="bh-chk" title="勾选后在后台静默并发巡检未读 HR 消息并自动回复（发简历默认关闭，需单会话单独授权）"><input type="checkbox" id="bh-quick-hrauto"> 自动回HR</label>' +
+        '<label class="bh-chk" title="开启 Dry-run 预演确认：发送前逐条展示岗位/公司/薪资/简历/招呼语/发送对象，点击确认后再真实投递"><input type="checkbox" id="bh-quick-dryrun"> 预演确认</label>' +
         '<label class="bh-chk" title="启用高德地图通勤筛选（在顶部「🤖 AI / 高德」中心配置居住地与Key）"><input type="checkbox" id="bh-quick-amap"> 通勤</label>' +
         '<button type="button" id="bh-greet-btn" class="bh-btn">💬 招呼语(0)</button>' +
         '<button type="button" id="bh-pdf-btn" class="bh-btn">📄 定制PDF</button>' +
@@ -1100,6 +1143,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     $('#c-city').value = cfg.targetCity || '';
     $('#bh-quick-city').value = cfg.targetCity || '';
     $('#bh-quick-ai').checked = cfg.aiFilterEnable;
+    $('#bh-quick-dryrun').checked = !!cfg.dryRunConfirm;
     $('#bh-quick-amap').checked = cfg.amapEnable;
     $('#bh-quick-inc').addEventListener('input', function() {
       $('#c-inc').value = $('#bh-quick-inc').value;
@@ -1125,6 +1169,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       syncCfgFromUi();
     });
     $('#bh-quick-amap').addEventListener('change', syncCfgFromUi);
+    $('#bh-quick-dryrun').addEventListener('change', syncCfgFromUi);
     var quickHrAuto = $('#bh-quick-hrauto');
     var dhEnable = $('#dh-enable');
     var dhResume = $('#dh-resume');
@@ -1150,7 +1195,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       hrCfg = loadHrCfg();
       quickHrAuto.checked = !!hrCfg.enabled;
       dhEnable.checked = !!hrCfg.enabled;
-      dhResume.checked = hrCfg.allowSendResume !== false;
+      dhResume.checked = !!hrCfg.allowSendResume;
       dhStatus.value = hrCfg.faqStatus || '';
       dhArrival.value = hrCfg.faqArrival || '';
       dhSalary.value = hrCfg.faqSalary || '';
@@ -1222,6 +1267,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       cfg.delayMinSec = Math.max(2, parseInt($('#c-dmin').value, 10) || 3);
       cfg.delayMaxSec = Math.max(cfg.delayMinSec, parseInt($('#c-dmax').value, 10) || 6);
       cfg.aiFilterEnable = $('#bh-quick-ai').checked;
+      cfg.dryRunConfirm = $('#bh-quick-dryrun').checked;
       cfg.amapEnable = $('#bh-quick-amap').checked;
       localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
     }
@@ -1766,8 +1812,69 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         await sleepInterruptible(1500 + Math.floor(Math.random() * 1300));
         if (stopFlag) break;
 
-        // 2. 优先使用 BOSS 官方同源 /friend/add.json 接口直投（结合详情接口最新 securityId），若参数缺失则回退 DOM 点击
         var freshMeta = lookupJobMeta(realTitle, detail.company || compText) || meta;
+        var previewCompany = (freshMeta && freshMeta.brandName) || compText || detail.company || '目标公司';
+        var bossPersonEl = document.querySelector('.job-detail-box .boss-info-attr,.job-detail-box .name,.job-boss-info .name');
+        var targetPerson = ((bossPersonEl && bossPersonEl.textContent) || '').replace(/\s+/g, ' ').trim().slice(0, 32) || '招聘负责人';
+        var resumeVer = (localStorage.getItem(RESUME_KEY) || '').trim().split('\n')[0].slice(0, 28) || '默认在线简历';
+
+        // 严格状态机：draft -> pending_confirm（禁止从 AI 结果直接跳到 sent）
+        auditLog({
+          company: previewCompany,
+          jobTitle: realTitle,
+          stateFrom: 'draft',
+          stateTo: 'pending_confirm',
+          decisionReason: cfg.dryRunConfirm ? '进入 Dry-run 预演等待用户确认' : '通过筛选规则进入待发送状态',
+          finalAction: 'enter_pending_confirm'
+        });
+
+        if (cfg.dryRunConfirm) {
+          var dryChoice = await new Promise(function(resolve) {
+            var oldBox = document.getElementById('bh-dryrun-box');
+            if (oldBox) oldBox.remove();
+            var box = document.createElement('div');
+            box.id = 'bh-dryrun-box';
+            box.style.cssText = 'position:fixed;bottom:76px;left:50%;transform:translateX(-50%);width:min(760px,calc(100vw - 24px));z-index:2147483645;background:rgba(255,255,255,0.98);backdrop-filter:blur(18px);border:1.5px solid #00bebd;border-radius:14px;box-shadow:0 12px 36px rgba(15,23,42,0.22);padding:14px 16px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;font-size:12.5px;color:#0f172a;';
+            var esc = function(s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;'); };
+            var greetHint = cfg.aiCustomGreet ? '将在确认发送后由 AI 生成专属招呼语' : '使用 BOSS 默认打招呼语';
+            box.innerHTML =
+              '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">' +
+                '<b style="font-size:13.5px;color:#0f766e;">🧪 Dry-run 投递预演确认（待确认）</b>' +
+                '<span style="font-size:11.5px;color:#64748b;">用户确认后才执行真实投递</span>' +
+              '</div>' +
+              '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px 14px;background:#f8fafc;border-radius:9px;padding:9px 12px;margin-bottom:10px;line-height:1.5;">' +
+                '<div><b>岗位：</b>' + esc(realTitle) + '</div>' +
+                '<div><b>公司：</b>' + esc(previewCompany) + '</div>' +
+                '<div><b>薪资：</b><span style="color:#008f8f;font-weight:600;">' + esc(realSalary || '面议') + '</span></div>' +
+                '<div><b>发送对象：</b>' + esc(targetPerson) + '</div>' +
+                '<div><b>简历版本：</b>' + esc(resumeVer) + '</div>' +
+                '<div><b>打招呼语：</b>' + esc(greetHint) + '</div>' +
+              '</div>' +
+              '<div style="display:flex;align-items:center;gap:8px;justify-content:flex-end;">' +
+                '<button type="button" id="bh-dr-stop" class="bh-btn danger">⏹ 停止本轮</button>' +
+                '<button type="button" id="bh-dr-skip" class="bh-btn">⏭ 跳过此岗</button>' +
+                '<button type="button" id="bh-dr-ok" class="bh-btn primary">✅ 确认真实投递</button>' +
+              '</div>';
+            document.body.appendChild(box);
+            box.querySelector('#bh-dr-ok').onclick = function() { box.remove(); resolve('send'); };
+            box.querySelector('#bh-dr-skip').onclick = function() { box.remove(); resolve('skip'); };
+            box.querySelector('#bh-dr-stop').onclick = function() { box.remove(); resolve('stop'); };
+          });
+          if (dryChoice === 'stop') {
+            auditLog({ company: previewCompany, jobTitle: realTitle, stateFrom: 'pending_confirm', stateTo: 'needs_manual', decisionReason: '用户在 Dry-run 预演中停止投递', finalAction: 'user_stop' });
+            stopFlag = true;
+            break;
+          }
+          if (dryChoice === 'skip') {
+            auditLog({ company: previewCompany, jobTitle: realTitle, stateFrom: 'pending_confirm', stateTo: 'needs_manual', decisionReason: '用户在 Dry-run 预演中跳过该岗位', finalAction: 'user_skip' });
+            recordSkip('预演跳过');
+            markCard(nextCard, false, '预演跳过');
+            updateStatPill();
+            continue;
+          }
+        }
+
+        // 2. 优先使用 BOSS 官方同源 /friend/add.json 接口直投（结合详情接口最新 securityId），若参数缺失则回退 DOM 点击
         var verified = false;
         var lastFailReason = '';
         var apiAttempt = await tryApiGreet(freshMeta);
@@ -1778,6 +1885,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
             var apiErr = String(apiAttempt.message || '').trim();
             lastFailReason = apiErr;
             if (/上限|频繁|异常|验证|登录|冻结/.test(apiErr)) {
+              auditLog({ company: previewCompany, jobTitle: realTitle, stateFrom: 'pending_confirm', stateTo: 'needs_manual', decisionReason: '触发平台限制/验证', finalAction: 'pause_for_verification', error: apiErr });
               setLog('⚠️ BOSS 接口提示限制已暂停：' + apiErr);
               postIpc({ kind: 'boss:verification-required', message: 'BOSS 直聘提示：' + apiErr });
               break;
@@ -1861,10 +1969,19 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         if (!verified) {
           var anyClose = document.querySelector('.dialog-wrap .icon-close,.boss-popup__close,.greet-boss-dialog .cancel-btn');
           if (anyClose && anyClose.offsetParent !== null) anyClose.click();
-          skipCount++;
+          recordSkip('未发出');
           var shortReason = lastFailReason ? ('未发出:' + lastFailReason.slice(0, 10)) : '未发出:无响应';
           markCard(nextCard, false, shortReason);
           updateStatPill();
+          auditLog({
+            company: previewCompany,
+            jobTitle: realTitle,
+            stateFrom: 'pending_confirm',
+            stateTo: 'failed',
+            decisionReason: '未收到 BOSS 确认回执',
+            finalAction: 'send_failed',
+            error: lastFailReason || '4.5s 无响应'
+          });
           setLog('⚠️ ' + (lastFailReason ? ('未发出（' + lastFailReason + '）') : '点击后 4.5s 未收到 BOSS 确认响应') + '：' + realTitle);
           await sleepInterruptible(2600);
           continue;
@@ -1876,6 +1993,14 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         markCard(nextCard, true, '✓ 已投递');
         updateStatPill();
         var recordedCompany = (freshMeta && freshMeta.brandName) || compText || detail.company;
+        auditLog({
+          company: recordedCompany || previewCompany,
+          jobTitle: realTitle,
+          stateFrom: 'pending_confirm',
+          stateTo: 'sent',
+          decisionReason: '已收到 BOSS 平台真实确认回执',
+          finalAction: 'delivery_confirmed'
+        });
         setLog('✅ 已确认投递：' + (recordedCompany || '目标公司') + ' · ' + realTitle);
         postIpc({
           kind: 'delivery:record',
@@ -2045,9 +2170,11 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
   var HR_CFG_KEY = '__BH_HR_AUTO_CFG_V1__';
   var HR_REPLIED_KEY = '__BH_HR_REPLIED_MAP_V1__';
   var HR_LOGS_KEY = '__BH_HR_REPLY_LOGS_V1__';
+  var HR_RESUME_AUTH_KEY = '__BH_HR_RESUME_AUTH_V1__';
   var hrDefaultCfg = {
     enabled: false,
-    allowSendResume: true,
+    // 发简历默认严格关闭，且每个 HR 会话需单独授权，严防误发
+    allowSendResume: false,
     faqStatus: '在职看机会',
     faqArrival: '两周内可到岗',
     faqSalary: '面议（结合岗位定级沟通）',
@@ -2057,6 +2184,48 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     delayMaxSec: 9,
     dailyLimit: 120
   };
+  function loadHrResumeAuthMap() {
+    try { return JSON.parse(localStorage.getItem(HR_RESUME_AUTH_KEY) || '{}') || {}; } catch (_) { return {}; }
+  }
+  function saveHrResumeAuthMap(m) {
+    try { localStorage.setItem(HR_RESUME_AUTH_KEY, JSON.stringify(m)); } catch (_) {}
+  }
+  function isHrAuthorizedForResume(contactKey) {
+    var m = loadHrResumeAuthMap();
+    return !!m[contactKey];
+  }
+  function authorizeHrForResume(contactKey) {
+    var m = loadHrResumeAuthMap();
+    m[contactKey] = Date.now();
+    saveHrResumeAuthMap(m);
+  }
+  function showResumeAuthPrompt(ctx) {
+    var old = document.getElementById('bh-resume-auth-bar');
+    if (old) old.remove();
+    var bar = document.createElement('div');
+    bar.id = 'bh-resume-auth-bar';
+    bar.style.cssText = 'position:fixed;bottom:76px;left:50%;transform:translateX(-50%);z-index:2147483645;display:flex;align-items:center;gap:10px;padding:9px 14px;border-radius:12px;background:#fffbeb;border:1.5px solid #f59e0b;box-shadow:0 8px 24px rgba(15,23,42,0.18);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;font-size:12.5px;color:#78350f;';
+    var esc = function(s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;'); };
+    bar.innerHTML = '<span>🔒 <b>需单独授权发简历</b>：' + esc(ctx.hrName) + (ctx.company ? ' (' + esc(ctx.company) + ')' : '') + ' 正在索要简历</span>' +
+      '<button type="button" id="bh-ra-ok" style="cursor:pointer;border:none;border-radius:7px;padding:5px 11px;background:#d97706;color:#fff;font-weight:600;font-size:12px;">✅ 仅授权此HR并发送简历</button>' +
+      '<button type="button" id="bh-ra-no" style="cursor:pointer;border:1px solid #fcd34d;border-radius:7px;padding:5px 9px;background:#fff;color:#92400e;font-size:12px;">暂不发送</button>';
+    document.body.appendChild(bar);
+    bar.querySelector('#bh-ra-no').onclick = function() { bar.remove(); };
+    bar.querySelector('#bh-ra-ok').onclick = function() {
+      authorizeHrForResume(ctx.contactKey);
+      var ok = clickSendResumeInBossChat();
+      auditLog({
+        company: ctx.company || ctx.hrName,
+        jobTitle: ctx.jobTitle || '',
+        stateFrom: 'needs_manual',
+        stateTo: ok ? 'sent' : 'failed',
+        decisionReason: '用户已对该 HR 会话单独授权发简历',
+        finalAction: ok ? 'resume_sent_authorized' : 'resume_button_not_found'
+      });
+      hrSetStatus(ok ? ('✅ 已按单会话授权为 ' + ctx.hrName + ' 发送简历') : '⚠️ 未找到发简历按钮，请手动点击');
+      bar.remove();
+    };
+  }
   function loadHrCfg() {
     try { return Object.assign({}, hrDefaultCfg, JSON.parse(localStorage.getItem(HR_CFG_KEY) || '{}')); } catch (_) { return Object.assign({}, hrDefaultCfg); }
   }
@@ -2268,21 +2437,38 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
           await new Promise(function(r) { setTimeout(r, waitMs); });
         }
         var resumeClicked = false;
-        if ((action === 'send_resume' || action === 'send_resume_and_reply') && hrCfg.allowSendResume) {
-          resumeClicked = clickSendResumeInBossChat();
-          if (resumeClicked) {
-            await new Promise(function(r) { setTimeout(r, 900); });
+        var wantsResume = (action === 'send_resume' || action === 'send_resume_and_reply');
+        if (wantsResume) {
+          // 自动回 HR 与发简历彻底拆分：必须全局允许 且 当前 HR 会话已单独授权
+          if (hrCfg.allowSendResume && isHrAuthorizedForResume(ctx.contactKey)) {
+            resumeClicked = clickSendResumeInBossChat();
+            if (resumeClicked) {
+              await new Promise(function(r) { setTimeout(r, 900); });
+            }
+          } else {
+            needAttn = true;
+            showResumeAuthPrompt(ctx);
+            auditLog({
+              company: ctx.company || ctx.hrName,
+              jobTitle: ctx.jobTitle || '',
+              stateFrom: 'pending_confirm',
+              stateTo: 'needs_manual',
+              decisionReason: 'HR 索要简历但该会话尚未单独授权发简历，已拦截自动发简历',
+              finalAction: 'resume_blocked_need_auth'
+            });
           }
         }
         if (replyText) {
           var okSent = sendTextToBossChat(replyText);
           if (okSent) {
-            hrSetStatus((needAttn ? '📌 ' : '✅ ') + '已自动回复 ' + ctx.hrName + '（' + intent + (resumeClicked ? '+已发简历' : '') + '）');
+            hrSetStatus((needAttn ? '📌 ' : '✅ ') + '已自动回复 ' + ctx.hrName + '（' + intent + (resumeClicked ? '+已发简历' : (wantsResume ? '+待单独授权发简历' : '')) + '）');
           } else {
             hrSetStatus('⚠️ 未找到聊天输入框，未能发送给 ' + ctx.hrName);
           }
         } else if (resumeClicked) {
           hrSetStatus('✅ 已自动为 ' + ctx.hrName + ' 发送附件简历');
+        } else if (wantsResume) {
+          hrSetStatus('🔒 ' + ctx.hrName + ' 索要简历，已暂停自动发简历等待您单独授权');
         }
       }
 
@@ -2497,7 +2683,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     $h('#hf-dmin').value = hrCfg.delayMinSec || 4;
     $h('#hf-dmax').value = hrCfg.delayMaxSec || 9;
     $h('#hf-lim').value = hrCfg.dailyLimit || 120;
-    $h('#hf-resume').checked = hrCfg.allowSendResume !== false;
+    $h('#hf-resume').checked = !!hrCfg.allowSendResume;
 
     function syncHrFaq() {
       hrCfg.faqStatus = $h('#hf-status').value.trim();
@@ -2645,6 +2831,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
 
   function tryMount() {
     mountBossBar();
+    mountBossGuideBar();
     mountChatAutoReplyBar();
     mountChatGreetBar();
   }

@@ -118,6 +118,29 @@ pub enum IpcRequest {
     ImportLocalResume,
     #[serde(rename = "boss:toggle-hr-auto")]
     BossToggleHrAuto { enabled: bool },
+    #[serde(rename = "audit:log")]
+    AuditLog {
+        #[serde(default)]
+        platform: String,
+        #[serde(rename = "pageUrl", default)]
+        page_url: String,
+        #[serde(default)]
+        company: String,
+        #[serde(rename = "jobTitle", default)]
+        job_title: String,
+        #[serde(rename = "stateFrom", default)]
+        state_from: String,
+        #[serde(rename = "stateTo", default)]
+        state_to: String,
+        #[serde(rename = "decisionReason", default)]
+        decision_reason: String,
+        #[serde(rename = "finalAction", default)]
+        final_action: String,
+        #[serde(rename = "retryCount", default)]
+        retry_count: u32,
+        #[serde(default)]
+        error: String,
+    },
 }
 
 /// Locates an external `resources/extension` directory if present next to the executable.
