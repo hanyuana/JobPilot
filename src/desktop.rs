@@ -18,8 +18,8 @@ use wry::WebViewBuilderExtWindows;
 
 use crate::ai_center::{format_ai_center_render_js, AiCenterIpcMessage, AI_CENTER_HTML};
 use crate::ai_proxy::{
-    auto_rewrite_resume_from_jd_stats, diagnose_ai_models, discover_local_magpie,
-    execute_ai_hr_reply, execute_ai_quick_assist, execute_ai_resume_chat,
+    analyze_rejection_and_no_interview, auto_rewrite_resume_from_jd_stats, diagnose_ai_models,
+    discover_local_magpie, execute_ai_hr_reply, execute_ai_quick_assist, execute_ai_resume_chat,
     execute_streaming_ai_fetch, generate_interview_prep, generate_tailored_resume_html,
     optimize_resume_from_jd_stats, render_plain_resume_to_a4_html, AiQuickAssistRequest,
     AiTailorResumeRequest,
@@ -1875,6 +1875,43 @@ pub fn run_desktop_app_with_options(start_hidden: bool) -> Result<()> {
                         };
                         let _ = proxy.send_event(UserEvent::TriggerScheduledDelivery {
                             max_per_run: cap,
+                        });
+                    }
+                    DashboardIpcMessage::AnalyzeRejections => {
+                        let st = storage.clone();
+                        let client = diag_http_client.clone();
+                        let ledger_clone = ledger.clone();
+                        let proxy_clone = proxy.clone();
+                        thread::spawn(move || {
+                            let (total, _no_reply, _rej, brief) =
+                                ledger_clone.build_rejection_diagnosis_brief();
+                            let (ok, text) = if total == 0 {
+                                (false, "当前台账暂无投递记录，先投递一批岗位后再来分析原因。".to_string())
+                            } else {
+                                let base_resume = st
+                                    .storage_get("local:base-resume", None)
+                                    .ok()
+                                    .and_then(|v| v.as_str().map(String::from))
+                                    .unwrap_or_default();
+                                match analyze_rejection_and_no_interview(
+                                    &st,
+                                    &client,
+                                    &base_resume,
+                                    &brief,
+                                ) {
+                                    Ok(report) => (true, report),
+                                    Err(err) => (false, err),
+                                }
+                            };
+                            let text_json = serde_json::to_string(&text)
+                                .unwrap_or_else(|_| "\"\"".to_string());
+                            let js = format!(
+                                "window.__BH_DASH_REJECTION_REPORT__ && window.__BH_DASH_REJECTION_REPORT__({ok}, {text_json});"
+                            );
+                            let _ = proxy_clone.send_event(UserEvent::EvaluatePlatformJs(
+                                PlatformTab::Dashboard,
+                                js,
+                            ));
                         });
                     }
                     DashboardIpcMessage::OptimizeResume { base_resume } => {

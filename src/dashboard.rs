@@ -15,6 +15,7 @@ pub enum DashboardIpcMessage {
         #[serde(rename = "maxPerRun", default)]
         max_per_run: u32,
     },
+    AnalyzeRejections,
     OptimizeResume {
         #[serde(rename = "baseResume", default)]
         base_resume: String,
@@ -314,11 +315,13 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
           <input type="checkbox" id="rec-dedup"> 按公司去重
         </label>
         <button class="btn btn-ghost" id="btn-copy-comp" style="padding:5px 10px;font-size:12px;">📋 复制公司名</button>
+        <button class="btn btn-ghost" id="btn-analyze-rej" style="padding:5px 10px;font-size:12px;color:#b45309;background:#fef3c7;">📉 拒绝/无面试原因分析</button>
         <button class="btn btn-ghost" id="btn-export-audit" style="padding:5px 10px;font-size:12px;">📜 导出审计日志</button>
         <button class="btn btn-primary" id="btn-export-csv" style="padding:5px 12px;font-size:12px;">📥 导出 Excel (CSV)</button>
       </div>
     </div>
     <div id="funnel-bar" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;align-items:center;"></div>
+    <div id="rej-box" style="display:none;margin-bottom:12px;padding:12px 14px;border-radius:10px;background:#fffbeb;border:1px solid #fde68a;font-size:12.5px;line-height:1.65;white-space:pre-wrap;color:#1f2937;max-height:320px;overflow-y:auto;"></div>
     <div style="max-height:380px;overflow-y:auto;">
       <table>
         <thead><tr><th>时间</th><th>平台</th><th>公司名称</th><th>薪资</th><th>跟进阶段</th><th>投递岗位</th></tr></thead>
@@ -702,6 +705,29 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
   document.getElementById('rec-plat').addEventListener('change', renderRecordsTable);
   document.getElementById('rec-stage').addEventListener('change', renderRecordsTable);
   document.getElementById('rec-dedup').addEventListener('change', renderRecordsTable);
+  window.__BH_DASH_REJECTION_REPORT__ = function(ok, text) {
+    var btn = document.getElementById('btn-analyze-rej');
+    var box = document.getElementById('rej-box');
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '📉 拒绝/无面试原因分析';
+    }
+    if (box) {
+      box.style.display = 'block';
+      box.textContent = ok ? text : ('❌ 分析失败：' + text);
+    }
+  };
+
+  document.getElementById('btn-analyze-rej').onclick = function() {
+    var box = document.getElementById('rej-box');
+    this.disabled = true;
+    this.textContent = '⏳ AI 正在诊断...';
+    if (box) {
+      box.style.display = 'block';
+      box.textContent = '⏳ 正在汇总全部已淘汰/投后无回复/正向约面样本，并结合您的主简历深度分析原因...';
+    }
+    post({ action: 'analyze_rejections' });
+  };
   document.getElementById('btn-export-csv').onclick = function() { post({ action: 'export_csv' }); };
   document.getElementById('btn-export-audit').onclick = function() { post({ action: 'export_audit_csv' }); };
   document.getElementById('btn-copy-comp').onclick = function() {

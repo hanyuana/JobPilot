@@ -309,6 +309,15 @@ pub fn mcp_tool_definitions() -> Value {
             }
         },
         {
+            "name": "jobpilot_analyze_rejections",
+            "description": "汇总 JobPilot 中明确被拒绝/已淘汰、投递后无沟通/已读不回、以及正向约面的对照样本与高频缺失要求，用于深度诊断没面试/被拒绝的真实原因。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }
+        },
+        {
             "name": "jobpilot_get_resume",
             "description": "读取 JobPilot 当前保存的全平台通用主简历正文。",
             "inputSchema": {
@@ -383,6 +392,7 @@ fn execute_mcp_tool(name: &str, args: &Value) -> (bool, String) {
         "jobpilot_list_deliveries" => tool_list_deliveries(args),
         "jobpilot_update_stage" => tool_update_stage(args),
         "jobpilot_get_jd_trends" => tool_get_jd_trends(),
+        "jobpilot_analyze_rejections" => tool_analyze_rejections(),
         "jobpilot_get_resume" => tool_get_resume(),
         "jobpilot_save_resume" => tool_save_resume(args),
         "jobpilot_export_resume_pdf" => tool_export_resume_pdf(args),
@@ -627,6 +637,18 @@ fn tool_get_jd_trends() -> (bool, String) {
     let (total, brief) = ledger.build_aggregated_jd_brief();
     if total == 0 {
         return (false, "当前台账暂无已投递记录，先在 JobPilot 中投递岗位后即可自动统计高频 JD 要求。".to_string());
+    }
+    (false, brief)
+}
+
+fn tool_analyze_rejections() -> (bool, String) {
+    let ledger = DeliveryLedger::default_app_ledger();
+    let (total, _no_reply, _rej, brief) = ledger.build_rejection_diagnosis_brief();
+    if total == 0 {
+        return (
+            false,
+            "当前台账暂无已投递记录，先在 JobPilot 投递岗位后即可分析拒绝与无面试原因。".to_string(),
+        );
     }
     (false, brief)
 }
@@ -876,8 +898,9 @@ mod tests {
         });
         let list_resp = handle_mcp_request(&list_req).expect("tools/list should respond");
         let tools = list_resp["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 10);
+        assert_eq!(tools.len(), 11);
         assert!(tools.iter().any(|t| t["name"] == "jobpilot_open_workbench"));
+        assert!(tools.iter().any(|t| t["name"] == "jobpilot_analyze_rejections"));
         assert!(tools.iter().any(|t| t["name"] == "jobpilot_control_app"));
         assert!(tools.iter().any(|t| t["name"] == "jobpilot_get_stats"));
         assert!(tools.iter().any(|t| t["name"] == "jobpilot_save_resume"));

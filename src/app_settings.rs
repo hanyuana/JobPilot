@@ -516,6 +516,110 @@ impl DeliveryLedger {
         (guard.len(), brief)
     }
 
+    /// Aggregates rejected (`已淘汰`), no-reply (`已投递`), and positive (`HR已回`/`约面试`/`面试中`/`已拿Offer`)
+    /// samples into a structured diagnostic brief for root-cause analysis of rejections & low interview rates.
+    pub fn build_rejection_diagnosis_brief(&self) -> (usize, usize, usize, String) {
+        let guard = self.records.read();
+        let total = guard.len();
+        let rejected: Vec<&DeliveryRecord> = guard
+            .iter()
+            .rev()
+            .filter(|r| {
+                r.stage == "已淘汰"
+                    || r.last_hr_reply.contains("不合适")
+                    || r.last_hr_reply.contains("不匹配")
+                    || r.last_hr_reply.contains("拒信")
+                    || r.last_hr_reply.contains("已招满")
+            })
+            .collect();
+        let positive: Vec<&DeliveryRecord> = guard
+            .iter()
+            .rev()
+            .filter(|r| matches!(r.stage.as_str(), "HR已回" | "约面试" | "面试中" | "已拿Offer"))
+            .collect();
+        let no_reply: Vec<&DeliveryRecord> = guard
+            .iter()
+            .rev()
+            .filter(|r| {
+                let st = if r.stage.trim().is_empty() { "已投递" } else { r.stage.trim() };
+                st == "已投递" && r.last_hr_reply.trim().is_empty()
+            })
+            .collect();
+
+        let no_reply_owned: Vec<DeliveryRecord> = no_reply.iter().map(|r| (*r).clone()).collect();
+        let top_no_reply_skills = Self::compute_top_requirements(&no_reply_owned);
+
+        let mut brief = String::new();
+        let reply_rate = if total > 0 {
+            (positive.len() * 100) / total
+        } else {
+            0
+        };
+        brief.push_str(&format!(
+            "【投递漏斗概览】\n- 累计投递：{total} 条\n- 投后无沟通/已读不回：{} 条\n- 明确拒绝/已淘汰：{} 条\n- 收到回复/约面/进阶：{} 条（综合回复率 {reply_rate}%）\n",
+            no_reply.len(),
+            rejected.len(),
+            positive.len()
+        ));
+
+        if !top_no_reply_skills.is_empty() {
+            brief.push_str("\n【无回复/被拒岗位高频要求 Top 12】\n");
+            for s in top_no_reply_skills.iter().take(12) {
+                brief.push_str(&format!("- {}：{} 次\n", s.keyword, s.count));
+            }
+        }
+
+        if !rejected.is_empty() {
+            brief.push_str("\n【明确被拒/已淘汰样本（含 HR 原话）】\n");
+            for (i, r) in rejected.iter().take(10).enumerate() {
+                let jd_snip: String = r.job_desc.chars().take(180).collect();
+                brief.push_str(&format!(
+                    "{}. [{} · {} · {}] HR反馈：{} | JD摘要：{}\n",
+                    i + 1,
+                    r.company,
+                    r.job_title,
+                    r.salary,
+                    if r.last_hr_reply.trim().is_empty() { "已淘汰（无文字说明）" } else { r.last_hr_reply.trim() },
+                    jd_snip
+                ));
+            }
+        }
+
+        if !no_reply.is_empty() {
+            brief.push_str("\n【近期投递后无沟通样本（前 10 条含薪资与 JD）】\n");
+            for (i, r) in no_reply.iter().filter(|r| !r.job_desc.trim().is_empty()).take(10).enumerate() {
+                let jd_snip: String = r.job_desc.chars().take(200).collect();
+                let greet_snip: String = r.greeting.chars().take(80).collect();
+                brief.push_str(&format!(
+                    "{}. [{} · {} · {}] 招呼语：{} | JD：{}\n",
+                    i + 1,
+                    r.company,
+                    r.job_title,
+                    r.salary,
+                    if greet_snip.is_empty() { "默认招呼语" } else { &greet_snip },
+                    jd_snip
+                ));
+            }
+        }
+
+        if !positive.is_empty() {
+            brief.push_str("\n【成功获得回复/约面的正向对照样本】\n");
+            for (i, r) in positive.iter().take(6).enumerate() {
+                brief.push_str(&format!(
+                    "{}. [{} · {} · {}] 阶段：{} | 互动：{}\n",
+                    i + 1,
+                    r.company,
+                    r.job_title,
+                    r.salary,
+                    r.stage,
+                    r.last_hr_reply
+                ));
+            }
+        }
+
+        (total, no_reply.len(), rejected.len(), brief)
+    }
+
     pub fn export_csv(&self, dest: &Path) -> std::io::Result<usize> {
         let guard = self.records.read();
         let mut out = String::from("\u{FEFF}日期,时间,平台,公司名称,投递岗位,薪资范围,跟进阶段,HR最新互动,AI招呼语,招聘要求\r\n");

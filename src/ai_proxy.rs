@@ -1582,6 +1582,37 @@ pub fn execute_ai_hr_reply(
     parse_hr_reply_output(content, req.allow_send_resume)
 }
 
+/// Diagnoses why delivered applications received rejections or no interview responses,
+/// comparing the candidate's master resume against actual rejected / no-reply / positive samples.
+pub fn analyze_rejection_and_no_interview(
+    storage: &ExtensionStorage,
+    http_client: &BackgroundHttpClient,
+    base_resume: &str,
+    diagnosis_brief: &str,
+) -> Result<String, String> {
+    let resume_clean: String = base_resume.trim().chars().take(3600).collect();
+    let prompt = format!(
+        "你是一位拥有 10 年大厂招聘与求职辅导经验的资深技术面试官兼 HRBP。\n\
+请根据下方求职者的【真实投递漏斗、明确拒信样本、投后无沟通样本】以及【当前主简历】，深度诊断为什么没有获得面试/沟通或被拒绝，并给出可立刻落地的改进方案。\n\
+要求：\n\
+1. 必须严格基于下方真实数据和简历内容，严禁空泛鸡汤，严禁编造经历；\n\
+2. 用简体中文清晰分 4 个板块输出：\n\
+   一、【漏斗健康度与转化诊断】判断当前回复率/约面率处于什么水位；\n\
+   二、【无面试 / 被拒绝的 Top 4 真实根因】（从简历硬门槛关键词缺失、薪资/职级错配、项目量化说服力、破冰招呼语同质化、投递方向偏移等维度，引用下方具体公司/JD 佐证）；\n\
+   三、【拒信与无回复岗位对比拆解】指出简历里最容易被 HR 初筛 5 秒刷掉的痛点；\n\
+   四、【立刻可执行的 5 条提分动作】具体到「简历哪一段补哪几个真实关键词」「投递筛选条件怎么调」「破冰招呼语怎么改写」。\n\n\
+{}\n\n\
+【求职者当前主简历】\n{}",
+        diagnosis_brief,
+        if resume_clean.is_empty() {
+            "（尚未导入主简历，请重点结合投递岗位 JD 与薪资/招呼语给出通用诊断，并提示用户先导入主简历做精准比对）"
+        } else {
+            &resume_clean
+        }
+    );
+    execute_ai_raw_prompt(storage, http_client, &prompt)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
