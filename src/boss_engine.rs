@@ -925,6 +925,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         '<input type="text" id="bh-quick-city" class="bh-inp" style="width:76px;padding:4px 7px;" placeholder="城市: 北京" title="强制限制工作城市/地区（多个用逗号分隔，如 北京,上海；留空不限）">' +
         '<label class="bh-chk" title="启用全局 AI 打分筛选（在顶部「🤖 AI / 高德」中心配置模型）"><input type="checkbox" id="bh-quick-ai"> AI筛选</label>' +
         '<label class="bh-chk" title="投递后由 AI 结合 JD 与主简历生成专属破冰招呼语，自动发送并保存到台账"><input type="checkbox" id="bh-quick-greet"> AI招呼语</label>' +
+        '<label class="bh-chk" title="勾选后在后台静默并发巡检未读 HR 消息并自动回复，HR 索要简历时自动点「发简历」（不打断投递）"><input type="checkbox" id="bh-quick-hrauto"> 自动回HR</label>' +
         '<label class="bh-chk" title="启用高德地图通勤筛选（在顶部「🤖 AI / 高德」中心配置居住地与Key）"><input type="checkbox" id="bh-quick-amap"> 通勤</label>' +
         '<button type="button" id="bh-greet-btn" class="bh-btn">💬 招呼语(0)</button>' +
         '<button type="button" id="bh-pdf-btn" class="bh-btn">📄 定制PDF</button>' +
@@ -943,6 +944,10 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
         '</div>' +
       '</div>' +
       '<div class="bh-drawer" id="bh-drawer">' +
+        '<div class="bh-tabs">' +
+          '<button type="button" class="bh-tab active" data-tab="filter">🎯 投递筛选规则</button>' +
+          '<button type="button" class="bh-tab" data-tab="hrauto">🤖 自动回HR & 发简历</button>' +
+        '</div>' +
         '<div class="bh-pane active" data-pane="filter">' +
           '<div class="bh-chk-row">' +
             '<label class="bh-chk"><input type="checkbox" id="c-outsource"> 屏蔽外包/Free岗</label>' +
@@ -964,6 +969,21 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
             '<div class="bh-field"><label>投递最短间隔 (秒)</label><input class="bh-inp" type="number" id="c-dmin" min="2" max="60"></div>' +
             '<div class="bh-field"><label>投递最长间隔 (秒)</label><input class="bh-inp" type="number" id="c-dmax" min="3" max="120"></div>' +
           '</div>' +
+        '</div>' +
+        '<div class="bh-pane" data-pane="hrauto">' +
+          '<div class="bh-chk-row">' +
+            '<label class="bh-chk"><input type="checkbox" id="dh-enable"> 开启后台自动回复 HR（与投递并发运行）</label>' +
+            '<label class="bh-chk"><input type="checkbox" id="dh-resume"> HR 索要简历时自动同意/点击「发简历」</label>' +
+            '<span style="margin-left:auto;font-size:11.5px;color:#86868b;">拒信自动静默不回 · 约面/谈薪自动弹桌面提醒</span>' +
+          '</div>' +
+          '<div class="bh-grid">' +
+            '<div class="bh-field"><label>当前在职状态</label><input class="bh-inp" id="dh-status" placeholder="在职看机会 / 随时到岗"></div>' +
+            '<div class="bh-field"><label>最快到岗时间</label><input class="bh-inp" id="dh-arrival" placeholder="两周内可到岗"></div>' +
+            '<div class="bh-field"><label>期望薪资口径</label><input class="bh-inp" id="dh-salary" placeholder="面议 / 25-30K"></div>' +
+            '<div class="bh-field"><label>微信/电话策略</label><input class="bh-inp" id="dh-wechat" placeholder="合适的话再加微信"></div>' +
+            '<div class="bh-field" style="grid-column:span 2;"><label>补充说明（可选）</label><input class="bh-inp" id="dh-extra" placeholder="如：只看北京，擅长 Vue3/React/AI 应用"></div>' +
+          '</div>' +
+          '<div id="dh-logs" style="margin-top:10px;max-height:110px;overflow-y:auto;font-size:11.5px;color:#515154;background:#f8fafc;border-radius:8px;padding:7px 9px;">暂无自动回复记录</div>' +
         '</div>' +
       '</div>';
 
@@ -1105,6 +1125,78 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       syncCfgFromUi();
     });
     $('#bh-quick-amap').addEventListener('change', syncCfgFromUi);
+    var quickHrAuto = $('#bh-quick-hrauto');
+    var dhEnable = $('#dh-enable');
+    var dhResume = $('#dh-resume');
+    var dhStatus = $('#dh-status');
+    var dhArrival = $('#dh-arrival');
+    var dhSalary = $('#dh-salary');
+    var dhWechat = $('#dh-wechat');
+    var dhExtra = $('#dh-extra');
+    var dhLogs = $('#dh-logs');
+
+    function renderDockHrLogs() {
+      var logs = loadHrLogs();
+      if (!logs.length) {
+        dhLogs.textContent = '暂无自动回复记录（勾选「自动回HR」后会在后台静默巡检未读 HR 消息并自动回复）';
+        return;
+      }
+      dhLogs.innerHTML = logs.slice(0, 8).map(function(it) {
+        var esc = function(s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;'); };
+        return '<div style="margin-bottom:4px;"><b>' + (it.needAttention ? '📌 ' : '✅ ') + esc(it.hrName) + '</b> [' + esc(it.intent) + ']：' + esc(it.reply) + '</div>';
+      }).join('');
+    }
+    function hydrateDockHr() {
+      hrCfg = loadHrCfg();
+      quickHrAuto.checked = !!hrCfg.enabled;
+      dhEnable.checked = !!hrCfg.enabled;
+      dhResume.checked = hrCfg.allowSendResume !== false;
+      dhStatus.value = hrCfg.faqStatus || '';
+      dhArrival.value = hrCfg.faqArrival || '';
+      dhSalary.value = hrCfg.faqSalary || '';
+      dhWechat.value = hrCfg.faqWechat || '';
+      dhExtra.value = hrCfg.faqExtra || '';
+      renderDockHrLogs();
+    }
+    function saveDockHr(triggerBackend) {
+      hrCfg = loadHrCfg();
+      hrCfg.enabled = !!quickHrAuto.checked;
+      hrCfg.allowSendResume = !!dhResume.checked;
+      hrCfg.faqStatus = dhStatus.value.trim();
+      hrCfg.faqArrival = dhArrival.value.trim();
+      hrCfg.faqSalary = dhSalary.value.trim();
+      hrCfg.faqWechat = dhWechat.value.trim();
+      hrCfg.faqExtra = dhExtra.value.trim();
+      saveHrCfg(hrCfg);
+      if (triggerBackend) {
+        postIpc({ kind: 'boss:toggle-hr-auto', enabled: hrCfg.enabled });
+        setLog(hrCfg.enabled ? '🤖 已在后台并发开启「自动回HR & 发简历」' : '⏸ 已暂停后台「自动回HR」');
+      }
+    }
+    hydrateDockHr();
+    if (hrCfg.enabled) {
+      postIpc({ kind: 'boss:toggle-hr-auto', enabled: true });
+    }
+    quickHrAuto.addEventListener('change', function() {
+      dhEnable.checked = quickHrAuto.checked;
+      saveDockHr(true);
+    });
+    dhEnable.addEventListener('change', function() {
+      quickHrAuto.checked = dhEnable.checked;
+      saveDockHr(true);
+    });
+    [dhResume, dhStatus, dhArrival, dhSalary, dhWechat, dhExtra].forEach(function(el) {
+      el.addEventListener('change', function() { saveDockHr(false); });
+      el.addEventListener('input', function() { saveDockHr(false); });
+    });
+    drawer.querySelectorAll('.bh-tab').forEach(function(tb) {
+      tb.onclick = function() {
+        var target = tb.getAttribute('data-tab');
+        drawer.querySelectorAll('.bh-tab').forEach(function(x) { x.classList.toggle('active', x === tb); });
+        drawer.querySelectorAll('.bh-pane').forEach(function(p) { p.classList.toggle('active', p.getAttribute('data-pane') === target); });
+        if (target === 'hrauto') renderDockHrLogs();
+      };
+    });
     $('#c-exc').value = cfg.excludeKw;
     $('#c-comp').value = cfg.excludeCompany;
     $('#c-sal').value = cfg.minSalaryK;

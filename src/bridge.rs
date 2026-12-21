@@ -116,6 +116,8 @@ pub enum IpcRequest {
     },
     #[serde(rename = "resume:import-local")]
     ImportLocalResume,
+    #[serde(rename = "boss:toggle-hr-auto")]
+    BossToggleHrAuto { enabled: bool },
 }
 
 /// Locates an external `resources/extension` directory if present next to the executable.

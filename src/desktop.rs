@@ -754,6 +754,17 @@ pub fn run_desktop_app_with_options(start_hidden: bool) -> Result<()> {
                         DashboardIpcMessage::ImportLocalResume,
                     ));
                 }
+                IpcRequest::BossToggleHrAuto { enabled } => {
+                    write_runtime_status(
+                        if enabled { "hr_auto" } else { "idle" },
+                        if enabled {
+                            "后台并发自动回复 HR 巡检中"
+                        } else {
+                            "已暂停后台自动回复 HR"
+                        },
+                    );
+                    let _ = ipc_proxy.send_event(UserEvent::EnsureBossChatAutoReply(enabled));
+                }
             }
         })
         .with_navigation_handler(move |url: String| {

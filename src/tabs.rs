@@ -254,7 +254,6 @@ pub const TAB_BAR_HTML: &str = r#"<!DOCTYPE html>
   <div class="bar">
     <div class="tabs" id="tabs">
       <button class="tab active loaded" data-tab="boss" style="--accent:#00bebd"><span class="dot"></span>BOSS 直聘</button>
-      <button class="tab" data-tab="bosschat" style="--accent:#10b981"><span class="dot"></span>💬 BOSS消息</button>
       <button class="tab" data-tab="liepin" style="--accent:#ff6600"><span class="dot"></span>猎聘</button>
       <button class="tab" data-tab="zhaopin" style="--accent:#2563eb"><span class="dot"></span>智联招聘</button>
       <button class="tab" data-tab="maimai" style="--accent:#0284c7"><span class="dot"></span>脉脉</button>
