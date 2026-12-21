@@ -278,7 +278,7 @@ pub fn run_desktop_app_with_options(start_hidden: bool) -> Result<()> {
         thread::spawn(move || {
             let mut last_fired_key = String::new();
             loop {
-                thread::sleep(Duration::from_secs(30));
+                thread::sleep(Duration::from_secs(15));
                 let cfg: ScheduleConfig = sched_ref.read().clone();
                 if !cfg.enabled || cfg.slots.is_empty() {
                     continue;
@@ -290,8 +290,14 @@ pub fn run_desktop_app_with_options(start_hidden: bool) -> Result<()> {
                     continue;
                 }
                 let matched = cfg.slots.iter().any(|s| {
-                    let norm = if s.len() == 4 { format!("0{s}") } else { s.clone() };
-                    norm == hhmm
+                    let clean = s.trim().replace('：', ":");
+                    let mut parts = clean.split(':');
+                    if let (Some(h), Some(m)) = (parts.next(), parts.next()) {
+                        if let (Ok(hn), Ok(mn)) = (h.parse::<u32>(), m.parse::<u32>()) {
+                            return format!("{hn:02}:{mn:02}") == hhmm;
+                        }
+                    }
+                    false
                 });
                 if matched {
                     last_fired_key = key;
@@ -1579,9 +1585,25 @@ pub fn run_desktop_app_with_options(start_hidden: bool) -> Result<()> {
                     }
                 }
                 UserEvent::TriggerScheduledDelivery { max_per_run } => {
+                    let _ = proxy.send_event(UserEvent::SwitchTab(PlatformTab::Boss));
+                    audit_logger.append(AuditEvent {
+                        timestamp: String::new(),
+                        timestamp_ms: 0,
+                        platform: "BOSS 直聘".to_string(),
+                        page_url: "scheduled".to_string(),
+                        company: String::new(),
+                        job_title: String::new(),
+                        state_from: "draft".to_string(),
+                        state_to: "pending_confirm".to_string(),
+                        decision_reason: format!("定时分批投递触发（本轮上限 {max_per_run}）"),
+                        final_action: "trigger_scheduled_delivery".to_string(),
+                        retry_count: 0,
+                        screenshot_path: String::new(),
+                        error: String::new(),
+                    });
                     send_windows_notification(
                         "⏰ JobPilot 定时投递已启动",
-                        &format!("已按黄金时段自动开启 BOSS 轻投递（本轮上限 {max_per_run} 个，防风控）"),
+                        &format!("已自动切到 BOSS 直聘开启轻投递（本轮上限 {max_per_run} 个，防风控）"),
                     );
                     let js = format!(
                         "window.__BH_START_SCHEDULED_RUN__ && window.__BH_START_SCHEDULED_RUN__({max_per_run});"
@@ -1843,6 +1865,16 @@ pub fn run_desktop_app_with_options(start_hidden: bool) -> Result<()> {
                                     ),
                                 }
                             }
+                        });
+                    }
+                    DashboardIpcMessage::TestScheduleNow { max_per_run } => {
+                        let cap = if max_per_run == 0 {
+                            app_settings.schedule.max_per_run.clamp(1, 100)
+                        } else {
+                            max_per_run.clamp(1, 100)
+                        };
+                        let _ = proxy.send_event(UserEvent::TriggerScheduledDelivery {
+                            max_per_run: cap,
                         });
                     }
                     DashboardIpcMessage::OptimizeResume { base_resume } => {

@@ -11,6 +11,10 @@ pub enum DashboardIpcMessage {
     SwitchPlatform { tab: String },
     ExportCsv,
     ExportAuditCsv,
+    TestScheduleNow {
+        #[serde(rename = "maxPerRun", default)]
+        max_per_run: u32,
+    },
     OptimizeResume {
         #[serde(rename = "baseResume", default)]
         base_resume: String,
@@ -253,6 +257,7 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
         <span class="hint">每轮最多</span>
         <input type="number" id="inp-sched-max" min="1" max="100" value="20" style="width:72px;">
         <span class="hint">个</span>
+        <button class="btn btn-ghost" id="btn-sched-test" style="padding:5px 10px;font-size:12px;">▶ 立即试跑一轮</button>
       </div>
 
       <div class="field">
@@ -360,12 +365,19 @@ pub const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
   document.getElementById('btn-open-data').onclick = function() { post({ action: 'open_data_dir' }); };
   document.getElementById('btn-shortcut').onclick = function() { post({ action: 'create_shortcut' }); };
   document.getElementById('btn-clear').onclick = function() { post({ action: 'clear_today' }); };
+  document.getElementById('btn-sched-test').onclick = function() {
+    var schedMax = parseInt(document.getElementById('inp-sched-max').value, 10) || 20;
+    post({ action: 'test_schedule_now', maxPerRun: Math.max(1, Math.min(100, schedMax)) });
+  };
   document.getElementById('btn-save').onclick = function() {
     var rawList = document.getElementById('txt-blacklist').value || '';
     var list = rawList.split(/[,，\n\r]+/).map(function(s) { return s.trim(); }).filter(Boolean);
     var limit = parseInt(document.getElementById('inp-limit').value, 10) || 80;
-    var slotsRaw = document.getElementById('inp-sched-slots').value || '';
-    var slots = slotsRaw.split(/[,，\s]+/).map(function(s) { return s.trim(); }).filter(function(s) { return /^\d{1,2}:\d{2}$/.test(s); });
+    var slotsRaw = (document.getElementById('inp-sched-slots').value || '').replace(/：/g, ':');
+    var slots = slotsRaw.split(/[,，\s]+/).map(function(s) { return s.trim(); }).filter(function(s) { return /^\d{1,2}:\d{1,2}$/.test(s); }).map(function(s) {
+      var p = s.split(':');
+      return (p[0].length === 1 ? '0' + p[0] : p[0]) + ':' + (p[1].length === 1 ? '0' + p[1] : p[1]);
+    });
     var schedMax = parseInt(document.getElementById('inp-sched-max').value, 10) || 20;
     post({
       action: 'save_settings',
