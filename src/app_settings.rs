@@ -319,6 +319,39 @@ impl DeliveryLedger {
             .to_lowercase()
     }
 
+    /// Strips BOSS anti-scraping inline CSS blocks like `.XyNAJhThGm{display:none!important;}` from JD text.
+    pub fn sanitize_jd_text(raw: &str) -> String {
+        let mut out = String::with_capacity(raw.len());
+        let bytes = raw.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'.' {
+                // Check if this starts a `.ClassName{...}` CSS rule
+                if let Some(rel_open) = raw[i..].find('{') {
+                    let selector = &raw[i + 1..i + rel_open];
+                    if !selector.is_empty()
+                        && selector.len() <= 48
+                        && selector
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == ' ')
+                    {
+                        if let Some(rel_close) = raw[i + rel_open..].find('}') {
+                            i = i + rel_open + rel_close + 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+            if let Some(ch) = raw[i..].chars().next() {
+                out.push(ch);
+                i += ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+        out.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
     pub fn record_delivery(
         &self,
         platform: &str,
@@ -332,7 +365,7 @@ impl DeliveryLedger {
         if company_clean.is_empty() && title_clean.is_empty() {
             return;
         }
-        let desc_clean: String = job_desc.trim().chars().take(1800).collect();
+        let desc_clean: String = Self::sanitize_jd_text(job_desc).chars().take(1800).collect();
         let today = Local::now().format("%Y-%m-%d").to_string();
         let ts = Local::now().timestamp_millis().max(0) as u64;
 
@@ -502,7 +535,7 @@ impl DeliveryLedger {
         if !with_jd.is_empty() {
             brief.push_str("\n【近期真实招聘要求样本】\n");
             for (idx, r) in with_jd.iter().enumerate() {
-                let snippet: String = r.job_desc.chars().take(360).collect();
+                let snippet: String = Self::sanitize_jd_text(&r.job_desc).chars().take(360).collect();
                 brief.push_str(&format!(
                     "{}. [{} · {} · {}]\n{}\n",
                     idx + 1,
@@ -572,7 +605,7 @@ impl DeliveryLedger {
         if !rejected.is_empty() {
             brief.push_str("\n【明确被拒/已淘汰样本（含 HR 原话）】\n");
             for (i, r) in rejected.iter().take(10).enumerate() {
-                let jd_snip: String = r.job_desc.chars().take(180).collect();
+                let jd_snip: String = Self::sanitize_jd_text(&r.job_desc).chars().take(180).collect();
                 brief.push_str(&format!(
                     "{}. [{} · {} · {}] HR反馈：{} | JD摘要：{}\n",
                     i + 1,
@@ -588,7 +621,7 @@ impl DeliveryLedger {
         if !no_reply.is_empty() {
             brief.push_str("\n【近期投递后无沟通样本（前 10 条含薪资与 JD）】\n");
             for (i, r) in no_reply.iter().filter(|r| !r.job_desc.trim().is_empty()).take(10).enumerate() {
-                let jd_snip: String = r.job_desc.chars().take(200).collect();
+                let jd_snip: String = Self::sanitize_jd_text(&r.job_desc).chars().take(200).collect();
                 let greet_snip: String = r.greeting.chars().take(80).collect();
                 brief.push_str(&format!(
                     "{}. [{} · {} · {}] 招呼语：{} | JD：{}\n",

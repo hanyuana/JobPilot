@@ -786,7 +786,7 @@ pub fn run_desktop_app_with_options(start_hidden: bool) -> Result<()> {
                     retry_count,
                     error,
                 } => {
-                    ipc_audit.append(AuditEvent {
+                    if let Err(err) = ipc_audit.append(AuditEvent {
                         timestamp: String::new(),
                         timestamp_ms: 0,
                         platform,
@@ -800,7 +800,9 @@ pub fn run_desktop_app_with_options(start_hidden: bool) -> Result<()> {
                         retry_count,
                         screenshot_path: String::new(),
                         error,
-                    });
+                    }) {
+                        ipc_logger.log("audit-write-failed", &err);
+                    }
                 }
             }
         })
@@ -1586,7 +1588,7 @@ pub fn run_desktop_app_with_options(start_hidden: bool) -> Result<()> {
                 }
                 UserEvent::TriggerScheduledDelivery { max_per_run } => {
                     let _ = proxy.send_event(UserEvent::SwitchTab(PlatformTab::Boss));
-                    audit_logger.append(AuditEvent {
+                    if let Err(err) = audit_logger.append(AuditEvent {
                         timestamp: String::new(),
                         timestamp_ms: 0,
                         platform: "BOSS 直聘".to_string(),
@@ -1600,7 +1602,9 @@ pub fn run_desktop_app_with_options(start_hidden: bool) -> Result<()> {
                         retry_count: 0,
                         screenshot_path: String::new(),
                         error: String::new(),
-                    });
+                    }) {
+                        logger.log("audit-write-failed", &err);
+                    }
                     send_windows_notification(
                         "⏰ JobPilot 定时投递已启动",
                         &format!("已自动切到 BOSS 直聘开启轻投递（本轮上限 {max_per_run} 个，防风控）"),

@@ -828,6 +828,18 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
     return false;
   }
 
+  function extractCleanJdText(el) {
+    if (!el) return '';
+    try {
+      var clone = el.cloneNode(true);
+      clone.querySelectorAll('style,script,noscript').forEach(function(n) { n.remove(); });
+      var txt = (clone.innerText || clone.textContent || '');
+      return txt.replace(/\.[A-Za-z0-9_-]+\s*\{[^}]*\}/g, ' ').replace(/\s+/g, ' ').trim();
+    } catch (_) {
+      return ((el.innerText || el.textContent) || '').replace(/\.[A-Za-z0-9_-]+\s*\{[^}]*\}/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+  }
+
   function getActiveDetailInfo() {
     var titleEl = document.querySelector('.job-detail-box .job-name,.job-detail-header .name,.job-detail-body .job-name,.detail-box .job-name');
     var compEl = document.querySelector('.job-detail-box .boss-info-attr,.job-detail-header .company-name,.job-detail-box .company-name,.company-info .name');
@@ -840,7 +852,7 @@ pub const NATIVE_BOSS_ENGINE_JS: &str = r#"(function() {
       title: ((titleEl && titleEl.textContent) || '').trim(),
       company: ((compEl && compEl.textContent) || '').split(/[·•\s]+/)[0].trim(),
       salary: decodeBossSalary((salEl && salEl.textContent) || '').trim(),
-      desc: ((descEl && descEl.textContent) || '').trim(),
+      desc: extractCleanJdText(descEl),
       city: ((cityEl && cityEl.textContent) || '').trim(),
       address: ((addrEl && addrEl.textContent) || '').trim(),
       activeTime: ((activeEl && activeEl.textContent) || '').trim()

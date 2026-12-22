@@ -8,8 +8,8 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 /// Strict delivery lifecycle state machine.
-/// Enforces: `Draft -> PendingConfirm -> Sent | Failed | NeedsManual`.
-/// Direct transition from `Draft` (or AI screening output) to `Sent` is forbidden.
+/// Enforces: `Draft -> PendingConfirm -> Sent | Failed | NeedsManual | AuditFailed`.
+/// Direct transition from `Draft` or `NeedsManual` to `Sent` is forbidden.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeliveryState {
@@ -18,6 +18,7 @@ pub enum DeliveryState {
     Sent,
     Failed,
     NeedsManual,
+    AuditFailed,
 }
 
 impl DeliveryState {
@@ -28,6 +29,7 @@ impl DeliveryState {
             Self::Sent => "已发送",
             Self::Failed => "失败",
             Self::NeedsManual => "需人工处理",
+            Self::AuditFailed => "审计失败",
         }
     }
 
@@ -38,11 +40,13 @@ impl DeliveryState {
             "sent" | "已发送" => Some(Self::Sent),
             "failed" | "失败" => Some(Self::Failed),
             "needs_manual" | "needsmanual" | "需人工处理" => Some(Self::NeedsManual),
+            "audit_failed" | "auditfailed" | "审计失败" => Some(Self::AuditFailed),
             _ => None,
         }
     }
 
     /// Validates whether transitioning from `self` to `next` is permitted by policy.
+    /// Note: `NeedsManual` MUST return to `PendingConfirm` before it can ever become `Sent`.
     pub fn can_transition_to(self, next: Self) -> bool {
         use DeliveryState::*;
         matches!(
@@ -51,16 +55,18 @@ impl DeliveryState {
             (Draft, PendingConfirm)
                 | (Draft, Failed)
                 | (Draft, NeedsManual)
-                // PendingConfirm can proceed to Sent, Failed, or NeedsManual
+                // PendingConfirm can proceed to Sent, Failed, NeedsManual, or AuditFailed
                 | (PendingConfirm, Sent)
                 | (PendingConfirm, Failed)
                 | (PendingConfirm, NeedsManual)
-                // Failed / NeedsManual can retry via PendingConfirm or stay in manual/failed
+                | (PendingConfirm, AuditFailed)
+                // Failed / NeedsManual / AuditFailed must return to PendingConfirm before sending
                 | (Failed, PendingConfirm)
                 | (Failed, NeedsManual)
                 | (NeedsManual, PendingConfirm)
-                | (NeedsManual, Sent)
                 | (NeedsManual, Failed)
+                | (AuditFailed, PendingConfirm)
+                | (AuditFailed, NeedsManual)
         )
     }
 }
@@ -133,6 +139,42 @@ impl DeliveryAttempt {
         self.updated_at = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
         Ok(())
     }
+    /// Atomically persists the audit evidence BEFORE allowing transition to `Sent`.
+    /// If persisting the audit log fails, transitions the attempt to `AuditFailed` and forbids `Sent`.
+    pub fn commit_sent_with_audit(
+        &mut self,
+        logger: &AuditLogger,
+        reason: impl Into<String>,
+        final_action: impl Into<String>,
+    ) -> Result<(), String> {
+        if !self.state.can_transition_to(DeliveryState::Sent) {
+            return Err(format!(
+                "非法状态迁移：禁止从「{}」直接跳转到「已发送」",
+                self.state.label_zh()
+            ));
+        }
+        let reason_str = reason.into();
+        let ev = AuditEvent {
+            timestamp: String::new(),
+            timestamp_ms: 0,
+            platform: self.platform.clone(),
+            page_url: self.page_url.clone(),
+            company: self.company.clone(),
+            job_title: self.job_title.clone(),
+            state_from: self.state.label_zh().to_string(),
+            state_to: DeliveryState::Sent.label_zh().to_string(),
+            decision_reason: reason_str.clone(),
+            final_action: final_action.into(),
+            retry_count: self.retry_count,
+            screenshot_path: String::new(),
+            error: String::new(),
+        };
+        if let Err(err) = logger.append(ev) {
+            let _ = self.transition(DeliveryState::AuditFailed, format!("审计日志写入失败: {err}"));
+            return Err(format!("审计日志落盘失败，已禁止标记为已发送：{err}"));
+        }
+        self.transition(DeliveryState::Sent, reason_str)
+    }
 }
 
 /// Structured audit log entry persisted as JSONL in `%APPDATA%\BossHelper\audit-log.jsonl`.
@@ -182,7 +224,7 @@ impl AuditLogger {
         &self.file_path
     }
 
-    pub fn append(&self, mut event: AuditEvent) {
+    pub fn append(&self, mut event: AuditEvent) -> Result<(), String> {
         if event.timestamp.is_empty() {
             event.timestamp = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
         }
@@ -191,17 +233,17 @@ impl AuditLogger {
         }
         let _guard = self.lock.lock();
         if let Some(parent) = self.file_path.parent() {
-            let _ = fs::create_dir_all(parent);
+            fs::create_dir_all(parent).map_err(|e| format!("创建审计目录失败: {e}"))?;
         }
-        if let Ok(line) = serde_json::to_string(&event) {
-            if let Ok(mut f) = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&self.file_path)
-            {
-                let _ = writeln!(f, "{line}");
-            }
-        }
+        let line = serde_json::to_string(&event).map_err(|e| format!("序列化审计事件失败: {e}"))?;
+        let mut f = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.file_path)
+            .map_err(|e| format!("打开审计日志文件失败: {e}"))?;
+        writeln!(f, "{line}").map_err(|e| format!("写入审计日志失败: {e}"))?;
+        f.flush().map_err(|e| format!("刷新审计日志失败: {e}"))?;
+        Ok(())
     }
 
     pub fn read_recent(&self, limit: usize) -> Vec<AuditEvent> {
@@ -310,13 +352,48 @@ mod tests {
     }
 
     #[test]
+    fn test_state_machine_forbids_needs_manual_to_sent_and_handles_audit_failure() {
+        let mut attempt = DeliveryAttempt::new_draft(
+            "job-3",
+            "BOSS 直聘",
+            "安全测试公司",
+            "AI 应用开发",
+            "20-30K",
+            "HR",
+            "主简历",
+            "",
+            "https://www.zhipin.com/web/geek/job",
+        );
+        attempt.transition(DeliveryState::NeedsManual, "触发人工确认").unwrap();
+        // Must forbid NeedsManual -> Sent directly
+        assert!(attempt.transition(DeliveryState::Sent, "绕过待确认").is_err());
+        assert_eq!(attempt.state, DeliveryState::NeedsManual);
+
+        // Must return to PendingConfirm first
+        attempt.transition(DeliveryState::PendingConfirm, "人工确认后重入队列").unwrap();
+
+        // Point logger at an existing directory path so file open fails deterministically
+        let bad_dir = std::env::temp_dir().join(format!(
+            "jobpilot_bad_audit_dir_{}",
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        fs::create_dir_all(&bad_dir).unwrap();
+        let bad_logger = AuditLogger::new(&bad_dir);
+        let commit_res = attempt.commit_sent_with_audit(&bad_logger, "尝试标记已发送", "send");
+        assert!(commit_res.is_err());
+        assert_eq!(attempt.state, DeliveryState::AuditFailed);
+        let _ = fs::remove_dir_all(&bad_dir);
+    }
+
+    #[test]
     fn test_audit_logger_append_and_export_csv() {
         let dir = std::env::temp_dir().join(format!(
             "jobpilot_audit_test_{}",
             chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
         let logger = AuditLogger::new(dir.join("audit.jsonl"));
-        logger.append(AuditEvent {
+        logger
+            .append(AuditEvent {
             timestamp: String::new(),
             timestamp_ms: 0,
             platform: "BOSS 直聘".to_string(),
@@ -330,7 +407,8 @@ mod tests {
             retry_count: 0,
             screenshot_path: String::new(),
             error: String::new(),
-        });
+        })
+        .unwrap();
 
         let recent = logger.read_recent(10);
         assert_eq!(recent.len(), 1);

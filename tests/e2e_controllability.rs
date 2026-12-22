@@ -52,36 +52,40 @@ fn e2e_audit_log_records_decisions_and_exports_csv() {
     ));
     let audit = AuditLogger::new(tmp.join("audit-log.jsonl"));
 
-    audit.append(AuditEvent {
-        timestamp: String::new(),
-        timestamp_ms: 0,
-        platform: "BOSS 直聘".to_string(),
-        page_url: "https://www.zhipin.com/web/geek/job".to_string(),
-        company: "字节跳动".to_string(),
-        job_title: "前端架构师".to_string(),
-        state_from: "draft".to_string(),
-        state_to: "pending_confirm".to_string(),
-        decision_reason: "进入 Dry-run 预演确认".to_string(),
-        final_action: "enter_pending_confirm".to_string(),
-        retry_count: 0,
-        screenshot_path: String::new(),
-        error: String::new(),
-    });
-    audit.append(AuditEvent {
-        timestamp: String::new(),
-        timestamp_ms: 0,
-        platform: "BOSS 直聘".to_string(),
-        page_url: "https://www.zhipin.com/web/geek/chat".to_string(),
-        company: "字节跳动".to_string(),
-        job_title: "前端架构师".to_string(),
-        state_from: "pending_confirm".to_string(),
-        state_to: "needs_manual".to_string(),
-        decision_reason: "HR 索要简历但会话未单独授权".to_string(),
-        final_action: "resume_blocked_need_auth".to_string(),
-        retry_count: 0,
-        screenshot_path: String::new(),
-        error: String::new(),
-    });
+    audit
+        .append(AuditEvent {
+            timestamp: String::new(),
+            timestamp_ms: 0,
+            platform: "BOSS 直聘".to_string(),
+            page_url: "https://www.zhipin.com/web/geek/job".to_string(),
+            company: "字节跳动".to_string(),
+            job_title: "前端架构师".to_string(),
+            state_from: "draft".to_string(),
+            state_to: "pending_confirm".to_string(),
+            decision_reason: "进入 Dry-run 预演确认".to_string(),
+            final_action: "enter_pending_confirm".to_string(),
+            retry_count: 0,
+            screenshot_path: String::new(),
+            error: String::new(),
+        })
+        .unwrap();
+    audit
+        .append(AuditEvent {
+            timestamp: String::new(),
+            timestamp_ms: 0,
+            platform: "BOSS 直聘".to_string(),
+            page_url: "https://www.zhipin.com/web/geek/chat".to_string(),
+            company: "字节跳动".to_string(),
+            job_title: "前端架构师".to_string(),
+            state_from: "pending_confirm".to_string(),
+            state_to: "needs_manual".to_string(),
+            decision_reason: "HR 索要简历但会话未单独授权".to_string(),
+            final_action: "resume_blocked_need_auth".to_string(),
+            retry_count: 0,
+            screenshot_path: String::new(),
+            error: String::new(),
+        })
+        .unwrap();
 
     let events = audit.read_recent(10);
     assert_eq!(events.len(), 2);
